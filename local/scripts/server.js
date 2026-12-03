@@ -89,30 +89,253 @@ function listCustomSources() {
   return Array.isArray(cfg.customSources) ? cfg.customSources : [];
 }
 
-// 添加自定义来源；重复（包括已在收录列表中的仓库）返回错误信息，不会重复累加。
-function addCustomSource(url) {
+/* 抓取 GitHub 仓库元数据（直连 + 镜像兜底），供来源解析预览使用 */
+const CUSTOM_API_MIRRORS = ['', 'https://ghfast.top/', 'https://gh-proxy.com/'];
+
+function describeApiError(status) {
+  if (status === 404) return '仓库不存在或已改名（HTTP 404）';
+  if (status === 403) return 'GitHub API 访问受限（HTTP 403，可能是匿名请求限额或私有仓库）';
+  return `HTTP ${status}`;
+}
+
+async function fetchRepoInfo(fullName) {
+  const headers = { 'User-Agent': 'PS5-Local-Hub/1.0', Accept: 'application/vnd.github+json' };
+  const base = `https://api.github.com/repos/${fullName}`;
+  const getJson = async (url, timeoutMs = 9000) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, { headers, signal: controller.signal });
+      if (!res.ok) throw new Error(describeApiError(res.status));
+      return await res.json();
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  let repoInfo = null;
+  let lastErr = null;
+  for (const mirror of CUSTOM_API_MIRRORS) {
+    try {
+      repoInfo = await getJson(mirror + base);
+      break;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  if (!repoInfo || !repoInfo.full_name) {
+    throw new Error(`获取仓库信息失败：${lastErr ? lastErr.message : '无响应'}`);
+  }
+
+  let release = null;
+  for (const mirror of CUSTOM_API_MIRRORS) {
+    try {
+      release = await getJson(mirror + base + '/releases/latest');
+      break;
+    } catch (err) {
+      if (/HTTP 404/.test(String(err.message))) break; // 无 Release 属正常
+    }
+  }
+  return { repoInfo, release };
+}
+
+/* 把英文介绍翻译成中文（MyMemory 免费接口，失败返回空字符串） */
+async function translateToZh(text) {
+  const clean = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
+  if (!clean) return '';
+  const chunks = [];
+  let rest = clean;
+  while (rest.length > 450) {
+    let cut = rest.lastIndexOf('. ', 450);
+    if (cut < 100) cut = 450;
+    chunks.push(rest.slice(0, cut).trim());
+    rest = rest.slice(cut).trim();
+  }
+  if (rest) chunks.push(rest);
+  const out = [];
+  for (const chunk of chunks.slice(0, 3)) {
+    const url =
+      'https://api.mymemory.translated.net/get?q=' +
+      encodeURIComponent(chunk) +
+      '&langpair=en%7Czh-CN';
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
+    try {
+      const res = await fetch(url, { headers: { 'User-Agent': 'PS5-Local-Hub/1.0' }, signal: controller.signal });
+      if (!res.ok) throw new Error('翻译接口 HTTP ' + res.status);
+      const data = await res.json();
+      const zh = String((data && data.responseData && data.responseData.translatedText) || '')
+        .replace(/&#39;/g, "'")
+        .replace(/&quot;/g, '"')
+        .replace(/&amp;/g, '&')
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/<[^>]+>/g, '')
+        .trim();
+      if (!zh || /MYMEMORY WARNING|QUERY LENGTH LIMIT|PLEASE SELECT TWO DISTINCT/i.test(zh)) break;
+      out.push(zh);
+    } catch {
+      break;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return out.join(' ');
+}
+
+/* 根据仓库描述与语言推断建议分类，返回现有分类 id */
+function guessCategoryId(repoInfo, description) {
+  const text = `${repoInfo.name || ''} ${description || ''} ${(repoInfo.topics || []).join(' ')}`.toLowerCase();
+  const db = readJson(DATA_FILE, null);
+  const cats = db && Array.isArray(db.categories) ? db.categories : [];
+  const has = (id) => cats.some((c) => c.id === id);
+  const rules = [
+    { ids: ['cat-ps5_emulator'], words: ['emulator', 'emulation', 'retroarch', 'rpcs3', '模拟'] },
+    { ids: ['cat-ps5_hen_loader'], words: ['payload', 'elfldr', 'exploit', 'jailbreak', '注入'] },
+    { ids: ['cat-PS5_Cheat'], words: ['cheat', 'trainer', '金手指', '备份金手指'] },
+    { ids: ['cat-ps5_kstuff'], words: ['kstuff', 'kernel patch'] },
+    { ids: ['cat-ps5_file_explorer'], words: ['file manager', 'file explorer', 'ftp', '文件管理'] },
+    { ids: ['cat-ps5_sdk_debug'], words: ['sdk', 'debug', 'payload sdk', '开发', '调试'] },
+    { ids: ['cat-ps5_themes-avatars'], words: ['theme', 'avatar', '主题', '头像'] },
+    { ids: ['cat-ps5_saves'], words: ['save', '存档'] },
+    { ids: ['cat-ps5_video_player'], words: ['video player', 'video', '播放器'] },
+    { ids: ['cat-ps5_utility', 'cat-ps5_pkg_tool'], words: ['tool', 'utility', 'manager', 'cli', '工具'] },
+    { ids: ['cat-pc-ps5-dev', 'cat-pc_apps'], words: ['windows', 'pc tool', 'desktop', '客户端'] }
+  ];
+  for (const rule of rules) {
+    if (rule.words.some((w) => text.includes(w))) {
+      const hit = rule.ids.find(has);
+      if (hit) return hit;
+    }
+  }
+  return 'custom';
+}
+
+/* 解析来源：抓取元数据 + 推断分类 + 翻译介绍，不写入配置 */
+async function previewCustomSource(url, allowExisting) {
+  const parsed = parseGithubSource(url);
+  if (!parsed) {
+    return { ok: false, error: '无法识别的 GitHub 仓库地址，请输入如 https://github.com/owner/repo 的地址' };
+  }
+  if (!allowExisting) {
+    const sources = listCustomSources();
+    if (sources.some((x) => String(x.fullName || '').toLowerCase() === parsed.fullName.toLowerCase())) {
+      return { ok: false, duplicate: true, error: `来源重复：${parsed.fullName} 已在自定义列表中，无需重复添加` };
+    }
+    const db = readJson(DATA_FILE, null);
+    const dupDb = db && Array.isArray(db.repos) && db.repos.some((r) => String(r.fullName || '').toLowerCase() === parsed.fullName.toLowerCase());
+    if (dupDb) {
+      return { ok: false, duplicate: true, inDatabase: true, error: `${parsed.fullName} 已在插件收录列表中，无需重复添加` };
+    }
+  }
+
+  const { repoInfo } = await fetchRepoInfo(parsed.fullName);
+  const descriptionOriginal = repoInfo.description || '';
+  const descriptionZh = await translateToZh(descriptionOriginal);
+  return {
+    ok: true,
+    preview: {
+      ...parsed,
+      url: `https://github.com/${parsed.fullName}`,
+      name: repoInfo.name || parsed.repo,
+      descriptionOriginal,
+      descriptionZh,
+      stars: repoInfo.stargazers_count || 0,
+      language: repoInfo.language || '',
+      pushedAt: repoInfo.pushed_at || '',
+      suggestedCategoryId: guessCategoryId(repoInfo, descriptionOriginal)
+    }
+  };
+}
+
+// 添加自定义来源；携带分类、名称与中文介绍。重复（含已在收录列表中）不累加。
+async function addCustomSource(input) {
+  const url = typeof input === 'string' ? input : (input && input.url) || '';
   const parsed = parseGithubSource(url);
   if (!parsed) {
     return { ok: false, error: '无法识别的 GitHub 仓库地址，请输入如 https://github.com/owner/repo 的地址' };
   }
   const sources = listCustomSources();
-  const dupSelf = sources.find((x) => x.fullName.toLowerCase() === parsed.fullName.toLowerCase());
-  if (dupSelf) {
+  if (sources.some((x) => String(x.fullName || '').toLowerCase() === parsed.fullName.toLowerCase())) {
     return { ok: false, duplicate: true, error: `来源重复：${parsed.fullName} 已在自定义列表中，无需重复添加` };
   }
-  // 与现有收录的插件比对，已在列表中的仓库没有再检测的意义
   const db = readJson(DATA_FILE, null);
-  const existInDb = db && Array.isArray(db.repos) && db.repos.some((r) => {
-    const fn = String(r.fullName || '');
-    const keyLike = String(r.key || '');
-    return fn.toLowerCase() === parsed.fullName.toLowerCase() || keyLike.toLowerCase() === parsed.fullName.toLowerCase();
-  });
+  const existInDb = db && Array.isArray(db.repos) && db.repos.some((r) => String(r.fullName || '').toLowerCase() === parsed.fullName.toLowerCase());
   if (existInDb) {
     return { ok: false, duplicate: true, inDatabase: true, error: `${parsed.fullName} 已在插件收录列表中，无需重复添加` };
   }
-  const entry = { ...parsed, url: `https://github.com/${parsed.fullName}`, addedAt: nowLocal() };
+  const opts = typeof input === 'string' ? {} : input || {};
+  let descriptionOriginal = opts.descriptionOriginal ? String(opts.descriptionOriginal) : '';
+  let descriptionZh = opts.descriptionZh ? String(opts.descriptionZh).trim() : '';
+  let categoryId = opts.categoryId ? String(opts.categoryId) : '';
+
+  // 未提供介绍时自动抓取并翻译，保证来源列表里都有中文说明
+  if (!descriptionOriginal && !descriptionZh) {
+    try {
+      const { repoInfo } = await fetchRepoInfo(parsed.fullName);
+      descriptionOriginal = repoInfo.description || '';
+      descriptionZh = await translateToZh(descriptionOriginal);
+      if (!categoryId) categoryId = guessCategoryId(repoInfo, descriptionOriginal);
+    } catch {
+      /* 抓取失败不阻断保存 */
+    }
+  }
+  if (!categoryId) {
+    const cats = db && Array.isArray(db.categories) ? db.categories : [];
+    categoryId = cats.some((c) => c.id === 'custom') || !cats.length ? 'custom' : 'custom';
+  }
+
+  const entry = {
+    ...parsed,
+    url: `https://github.com/${parsed.fullName}`,
+    name: opts.name ? String(opts.name).trim() : parsed.repo,
+    categoryId,
+    descriptionOriginal,
+    descriptionZh,
+    addedAt: nowLocal()
+  };
   saveConfig({ customSources: [...sources, entry] });
   return { ok: true, source: entry, sources: [...sources, entry] };
+}
+
+/* 更新自定义来源的分类 / 名称 / 介绍 */
+function updateCustomSource(fullName, patch) {
+  const target = String(fullName == null ? '' : fullName).trim().toLowerCase();
+  const sources = listCustomSources();
+  const idx = sources.findIndex((x) => String(x.fullName || '').toLowerCase() === target);
+  if (idx < 0) return { ok: false, error: '未找到该自定义来源' };
+  const next = sources.slice();
+  const entry = { ...next[idx] };
+  if (patch && typeof patch.categoryId === 'string' && patch.categoryId) entry.categoryId = patch.categoryId;
+  if (patch && typeof patch.name === 'string' && patch.name.trim()) entry.name = patch.name.trim();
+  if (patch && typeof patch.descriptionZh === 'string') entry.descriptionZh = patch.descriptionZh.trim();
+  if (patch && typeof patch.favorite === 'boolean') entry.favorite = patch.favorite;
+  next[idx] = entry;
+  saveConfig({ customSources: next });
+  return { ok: true, source: entry, sources: next };
+}
+
+/* ---------- 重点收藏（可收藏任意插件或自定义来源） ---------- */
+function listFavorites() {
+  const cfg = loadConfig();
+  return Array.isArray(cfg.favorites) ? cfg.favorites : [];
+}
+
+function toggleFavorite(fullName, favorite) {
+  const name = String(fullName == null ? '' : fullName).trim();
+  if (!name) return { ok: false, error: '缺少仓库标识' };
+  const current = listFavorites();
+  const exists = current.some((x) => String(x).toLowerCase() === name.toLowerCase());
+  let next;
+  if (favorite === false) {
+    next = current.filter((x) => String(x).toLowerCase() !== name.toLowerCase());
+  } else if (favorite === true) {
+    next = exists ? current : [...current, name];
+  } else {
+    next = exists ? current.filter((x) => String(x).toLowerCase() !== name.toLowerCase()) : [...current, name];
+  }
+  saveConfig({ favorites: next });
+  return { ok: true, favorites: next, favorite: !exists };
 }
 
 function removeCustomSource(fullName) {
@@ -1624,6 +1847,7 @@ async function handleApi(req, res, pathname, searchParams) {
         autoSyncOnStart: cfg.autoSyncOnStart,
         syncIfOlderThanHours: cfg.syncIfOlderThanHours,
         customSources: Array.isArray(cfg.customSources) ? cfg.customSources : [],
+        favorites: Array.isArray(cfg.favorites) ? cfg.favorites : [],
         port: cfg.port
       },
       downloads
@@ -1681,13 +1905,32 @@ async function handleApi(req, res, pathname, searchParams) {
 
   // ---------- 自定义更新检测来源 ----------
   if (pathname === '/api/custom-sources' && method === 'GET') {
-    return sendJson(res, 200, { ok: true, sources: listCustomSources() });
+    return sendJson(res, 200, { ok: true, sources: listCustomSources(), favorites: listFavorites() });
+  }
+
+  // 解析预览：抓取元数据、推断分类、翻译中文介绍（不保存）
+  if (pathname === '/api/custom-sources/preview' && method === 'POST') {
+    const body = await readBody(req);
+    try {
+      const result = await previewCustomSource(body.url, Boolean(body.refresh));
+      if (!result.ok) return sendJson(res, 400, { ok: false, duplicate: Boolean(result.duplicate), error: result.error });
+      return sendJson(res, 200, result);
+    } catch (err) {
+      return sendJson(res, 400, { ok: false, error: err.message || String(err) });
+    }
   }
 
   if (pathname === '/api/custom-sources' && method === 'POST') {
     const body = await readBody(req);
-    const result = addCustomSource(body.url);
+    const result = await addCustomSource(body);
     if (!result.ok) return sendJson(res, 400, { ok: false, duplicate: Boolean(result.duplicate), error: result.error });
+    return sendJson(res, 200, { ok: true, source: result.source, sources: result.sources });
+  }
+
+  if (pathname === '/api/custom-sources' && method === 'PUT') {
+    const body = await readBody(req);
+    const result = updateCustomSource(body.fullName, body);
+    if (!result.ok) return sendJson(res, 404, { ok: false, error: result.error });
     return sendJson(res, 200, { ok: true, source: result.source, sources: result.sources });
   }
 
@@ -1697,6 +1940,18 @@ async function handleApi(req, res, pathname, searchParams) {
     const result = removeCustomSource(fullName);
     if (!result.ok) return sendJson(res, 404, { ok: false, error: result.error });
     return sendJson(res, 200, { ok: true, sources: result.sources });
+  }
+
+  // ---------- 重点收藏 ----------
+  if (pathname === '/api/favorites' && method === 'GET') {
+    return sendJson(res, 200, { ok: true, favorites: listFavorites() });
+  }
+
+  if (pathname === '/api/favorites' && method === 'POST') {
+    const body = await readBody(req);
+    const result = toggleFavorite(body.fullName, typeof body.favorite === 'boolean' ? body.favorite : undefined);
+    if (!result.ok) return sendJson(res, 400, { ok: false, error: result.error });
+    return sendJson(res, 200, result);
   }
 
   if (pathname === '/api/download' && method === 'POST') {

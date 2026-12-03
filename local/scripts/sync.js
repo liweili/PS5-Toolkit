@@ -168,12 +168,12 @@ function customRepoFromApi(source, repoInfo, release) {
     url: htmlUrl,
     owner: (repoInfo.owner && repoInfo.owner.login) || source.owner,
     ownerAvatar: (repoInfo.owner && repoInfo.owner.avatar_url) || '',
-    name: repoInfo.name || source.repo,
+    name: source.name || repoInfo.name || source.repo,
     fullName: repoInfo.full_name || source.fullName,
     description: repoInfo.description || '',
     customNotes: '',
     tags: ['自定义来源'],
-    categoryId: 'custom',
+    categoryId: source.categoryId || 'custom',
     stars: repoInfo.stargazers_count || 0,
     forks: repoInfo.forks_count || 0,
     openIssues: repoInfo.open_issues_count || 0,
@@ -430,6 +430,12 @@ async function main() {
   }
   if (customRepos.length) {
     db.repos = [...db.repos, ...customRepos];
+    // 用户在来源管理中保存的中文介绍优先覆盖翻译缓存
+    for (const src of customSources) {
+      if (src && src.fullName && src.descriptionZh) {
+        descriptionsZh[src.fullName] = String(src.descriptionZh).trim();
+      }
+    }
   }
   syncInfo.customSources = {
     total: customSources.length,
@@ -470,14 +476,20 @@ async function main() {
     });
   }
   if (customRepos.length) {
-    categoryMap.set('custom', {
-      id: 'custom',
-      name: (categoriesZh.custom && categoriesZh.custom.name) || '自定义来源',
-      originalName: 'custom',
-      description: (categoriesZh.custom && categoriesZh.custom.description) || '在设置中手动添加的更新检测来源。',
-      color: '#a78bfa',
-      parentId: null
-    });
+    if (!categoryMap.has('custom')) {
+      categoryMap.set('custom', {
+        id: 'custom',
+        name: (categoriesZh.custom && categoriesZh.custom.name) || '自定义来源',
+        originalName: 'custom',
+        description: (categoriesZh.custom && categoriesZh.custom.description) || '在来源管理中手动添加的更新检测来源。',
+        color: '#a78bfa',
+        parentId: null
+      });
+    }
+    // 兜底：来源指定的分类若不存在，归入自定义来源分类
+    for (const repo of customRepos) {
+      if (!categoryMap.has(repo.categoryId)) repo.categoryId = 'custom';
+    }
   }
 
   // 自动翻译新增且暂无中文说明的插件（每日请求量很小）

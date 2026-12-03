@@ -50,6 +50,11 @@
             <svg viewBox="0 0 24 24" class="icon"><path d="M12 7v5l3 2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
             下载记录
           </button>
+          <button class="btn ghost sources-btn" id="sourcesBtn">
+            <svg viewBox="0 0 24 24" class="icon"><path d="M4 6h16M4 12h10M4 18h7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="19" cy="16.5" r="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M19 14v2.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+            来源管理
+            <span class="count" id="sourcesCount">0</span>
+          </button>
           <button class="btn primary" id="syncBtn">
             <svg viewBox="0 0 24 24" class="icon"><path d="M20 11a8 8 0 1 0-2.3 5.7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M20 4v7h-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
             立即同步
@@ -121,6 +126,43 @@
       </div>
     </div>
 
+    <!-- 来源管理弹窗 -->
+    <div class="modal-backdrop" id="sourcesModal" hidden>
+      <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="sourcesTitle">
+        <header class="modal-head">
+          <div>
+            <h2 id="sourcesTitle">来源管理</h2>
+            <p class="muted">添加 GitHub 仓库作为额外更新检测来源：先解析，再确认分类与中文介绍</p>
+          </div>
+          <button class="icon-btn close" data-close="sourcesModal" aria-label="关闭">
+            <svg viewBox="0 0 24 24" class="icon"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          </button>
+        </header>
+        <div class="modal-body">
+          <label class="field">
+            <span>添加更新检测来源</span>
+            <div class="source-row">
+              <input id="sourceUrlInput" type="text" placeholder="https://github.com/owner/repo" spellcheck="false" />
+              <button class="btn primary" id="sourceParseBtn" type="button">解析</button>
+            </div>
+            <small class="muted">支持完整地址、.git 后缀或 owner/repo。解析会抓取仓库信息并自动翻译介绍，重复地址会提醒且不会重复累加。</small>
+          </label>
+          <div id="sourcePreview" hidden></div>
+          <div class="source-section-head">
+            <span>已添加的来源</span>
+            <span class="muted" id="sourceCount">0 个</span>
+          </div>
+          <div id="sourceList" class="source-list"></div>
+        </div>
+        <footer class="modal-foot">
+          <span class="muted" id="sourceFootHint">保存后下次同步即会纳入更新检测</span>
+          <div class="foot-actions">
+            <button class="btn ghost" data-close="sourcesModal">关闭</button>
+          </div>
+        </footer>
+      </div>
+    </div>
+
     <!-- 今日更新弹窗 -->
     <div class="modal-backdrop" id="todayModal" hidden>
       <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="todayTitle">
@@ -139,6 +181,7 @@
               <button data-tab="all" class="active">全部</button>
               <button data-tab="added">新增</button>
               <button data-tab="updated">更新</button>
+              <button data-tab="favorites">重点收藏</button>
             </div>
             <div class="today-actions">
               <button class="btn ghost small" id="todaySelectAll">全选可下载项</button>
@@ -257,13 +300,9 @@
             <i class="switch" aria-hidden="true"></i>
           </label>
           <div class="field source-field">
-            <span>自定义更新检测来源</span>
-            <div class="source-row">
-              <input id="settingsSourceUrl" type="text" placeholder="https://github.com/owner/repo" spellcheck="false" />
-              <button class="btn ghost" id="settingsSourceAdd" type="button">添加</button>
-            </div>
-            <small class="muted">填写 GitHub 仓库地址（支持 owner/repo 形式），同步时会一并检测更新；重复添加会提醒，不会重复累加。</small>
-            <div id="settingsSourceList" class="source-list"></div>
+            <span>更新检测来源</span>
+            <button class="btn ghost" id="settingsOpenSources" type="button">打开来源管理</button>
+            <small class="muted">在「来源管理」中添加自定义 GitHub 仓库，可解析分类、编辑中文介绍并设为重点收藏。</small>
           </div>
         </div>
         <footer class="modal-foot">

@@ -7,6 +7,18 @@
   "syncIfOlderThanHours": 6,
   "maxAutoTranslate": 30,
   "translateEmail": "",
-  "customSources": [],
-  "openPageOnStart": false
+  "customSources": [
+    {
+      "owner": "EchoStretch",
+      "repo": "kstuff-ng",
+      "fullName": "EchoStretch/kstuff-ng",
+      "url": "https://github.com/EchoStretch/kstuff-ng",
+      "addedAt": "2026-12-03 22:04:47",
+      "categoryId": "cat-ps5_kstuff"
+    }
+  ],
+  "openPageOnStart": false,
+  "favorites": [
+    "EchoStretch/kstuff-ng"
+  ]
 }

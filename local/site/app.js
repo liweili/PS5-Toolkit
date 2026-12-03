@@ -302,6 +302,14 @@ function renderCategories() {
     .slice()
     .sort((a, b) => b.repoCount - a.repoCount);
 
+  const favCount = favoriteRepos().length;
+  const favItem = `
+    <button class="category-item fav-cat ${state.activeCategory === 'favorites' ? 'active' : ''}" data-cat="favorites" title="重点收藏的源点，始终置顶显示">
+      <span class="swatch" style="background:#fbbf24;color:#fbbf24"></span>
+      <span class="label">重点收藏</span>
+      <span class="num">${favCount}</span>
+    </button>`;
+
   const allItem = `
     <button class="category-item ${state.activeCategory === 'all' ? 'active' : ''}" data-cat="all">
       <span class="swatch" style="background:#5ee7ff;color:#5ee7ff"></span>
@@ -310,7 +318,9 @@ function renderCategories() {
     </button>`;
 
   $('categoryTotal').textContent = `${state.categories.length} 类`;
+  $('sourcesCount').textContent = (state.config.customSources || []).length;
   $('categoryList').innerHTML =
+    favItem +
     allItem +
     items
       .map(
@@ -324,13 +334,24 @@ function renderCategories() {
       .join('');
 }
 
+/* 重点收藏的插件列表（按收藏顺序） */
+function favoriteRepos() {
+  const favs = (state.config.favorites || []).map((x) => String(x).toLowerCase());
+  if (!favs.length) return [];
+  const map = new Map(state.repos.map((r) => [String(r.fullName).toLowerCase(), r]));
+  return favs.map((f) => map.get(f)).filter(Boolean);
+}
+
 function renderHead() {
-  const cat = state.activeCategory !== 'all' ? catByKey.get(state.activeCategory) : null;
+  const isFav = state.activeCategory === 'favorites';
+  const cat = state.activeCategory !== 'all' && !isFav ? catByKey.get(state.activeCategory) : null;
   const shown = filteredRepos().length;
-  const title = cat ? cat.name : '全部插件';
-  const desc = cat
-    ? `${cat.description || '暂无分类简介'}${cat.originalName ? ` · 原始分类：${cat.originalName}` : ''}`
-    : `共 ${state.repos.length} 个插件，来自 ${state.categories.filter((c) => c.repoCount > 0).length} 个分类。`;
+  const title = isFav ? '重点收藏' : cat ? cat.name : '全部插件';
+  const desc = isFav
+    ? `已重点收藏 ${favoriteRepos().length} 个源点，始终置顶显示；每次同步后可在「今日更新 → 重点收藏」查看最新版本。`
+    : cat
+      ? `${cat.description || '暂无分类简介'}${cat.originalName ? ` · 原始分类：${cat.originalName}` : ''}`
+      : `共 ${state.repos.length} 个插件，来自 ${state.categories.filter((c) => c.repoCount > 0).length} 个分类。`;
   $('categoryHead').innerHTML = `
     <div>
       <h2>${esc(title)}</h2>
@@ -345,7 +366,9 @@ function filteredRepos() {
   let list = state.repos.slice();
   const q = state.search.trim().toLowerCase();
 
-  if (state.activeCategory !== 'all') {
+  if (state.activeCategory === 'favorites') {
+    list = favoriteRepos();
+  } else if (state.activeCategory !== 'all') {
     list = list.filter((r) => r.categoryId === state.activeCategory);
   }
   if (q) {
@@ -436,6 +459,7 @@ function cardHtml(r) {
       </div>
       <div class="card-title-row">
         <h3 title="${esc(r.name)}">${esc(r.name)}</h3>
+        <button class="card-fav${isFavorite(r.fullName) ? ' active' : ''}" data-fav-key="${esc(r.key)}" title="${isFavorite(r.fullName) ? '取消重点收藏' : '设为重点收藏'}">★</button>
       </div>
       <div class="card-owner" title="${esc(r.fullName)}">${esc(r.fullName)}</div>
       <p class="desc ${r.description ? '' : 'empty'}">${esc(r.description || '暂无简介。')}</p>
@@ -479,6 +503,20 @@ function todayItems() {
   });
 }
 
+/* 重点收藏当前最新版本（用于「今日更新 → 重点收藏」） */
+function favoriteTodayItems() {
+  return favoriteRepos().map((r) => ({
+    key: r.key,
+    name: r.name,
+    fullName: r.fullName,
+    categoryName: r.categoryName,
+    description: r.description,
+    tagName: r.latestRelease ? r.latestRelease.tagName : null,
+    publishedAt: r.latestRelease ? r.latestRelease.publishedAt : null,
+    kind: 'favorite'
+  }));
+}
+
 function isDownloadable(item) {
   const repo = repoByKey.get(item.key);
   return Boolean(repo && repo.latestRelease && repo.latestRelease.assets && repo.latestRelease.assets.length);
@@ -494,6 +532,7 @@ function todayItemHtml(item) {
   const description = (repo && repo.description) || item.description || '暂无简介。';
   const htmlUrl = (repo && repo.htmlUrl) || item.htmlUrl || '';
   const isAdded = item.kind === 'added';
+  const isFavItem = item.kind === 'favorite';
   const tag = item.tagName || (repo && repo.latestRelease && repo.latestRelease.tagName) || null;
   const prevTag = item.previousTag || null;
 
@@ -503,9 +542,11 @@ function todayItemHtml(item) {
     )
     .join('');
 
-  const version = isAdded
-    ? `<span class="version-change">新版本 <span class="arrow">${esc(tag || '—')}</span></span>`
-    : `<span class="version-change">${esc(prevTag || '—')} <span class="arrow">→</span> ${esc(tag || '—')}</span>`;
+  const version = isFavItem
+    ? `<span class="version-change">最新版本 <span class="arrow">${esc(tag || '—')}</span>${item.publishedAt ? ` · ${esc(String(item.publishedAt).slice(0, 10))}` : ''}</span>`
+    : isAdded
+      ? `<span class="version-change">新版本 <span class="arrow">${esc(tag || '—')}</span></span>`
+      : `<span class="version-change">${esc(prevTag || '—')} <span class="arrow">→</span> ${esc(tag || '—')}</span>`;
 
   return `
     <div class="update-item ${selected ? 'selected' : ''}" data-key="${esc(item.key)}">
@@ -516,7 +557,11 @@ function todayItemHtml(item) {
         </label>
         <span class="title">${esc(name)}</span>
         <span class="category-chip">${esc(category)}</span>
-        <span class="badge ${isAdded ? 'new' : 'updated'}">${isAdded ? '新增' : '更新'}</span>
+        ${
+          isFavItem
+            ? '<span class="badge new">★ 收藏</span>'
+            : `<span class="badge ${isAdded ? 'new' : 'updated'}">${isAdded ? '新增' : '更新'}</span>`
+        }
         ${version}
       </div>
       <p class="desc">${esc(description)}</p>
@@ -535,6 +580,7 @@ function todayItemHtml(item) {
 
 function renderToday() {
   const items = todayItems();
+  const favItems = favoriteTodayItems();
   const addedCount = (state.today && state.today.added ? state.today.added.length : 0);
   const updatedCount = (state.today && state.today.updated ? state.today.updated.length : 0);
 
@@ -548,13 +594,27 @@ function renderToday() {
     <button data-tab="all" class="${state.todayTab === 'all' ? 'active' : ''}">全部 ${items.length}</button>
     <button data-tab="added" class="${state.todayTab === 'added' ? 'active' : ''}">新增 ${addedCount}</button>
     <button data-tab="updated" class="${state.todayTab === 'updated' ? 'active' : ''}">更新 ${updatedCount}</button>
+    <button data-tab="favorites" class="${state.todayTab === 'favorites' ? 'active' : ''}">重点收藏 ${favItems.length}</button>
   `;
 
-  const filtered =
-    state.todayTab === 'all' ? items : items.filter((item) => item.kind === state.todayTab);
+  let filtered;
+  if (state.todayTab === 'favorites') filtered = favItems;
+  else if (state.todayTab === 'all') filtered = items;
+  else filtered = items.filter((item) => item.kind === state.todayTab);
 
   $('todayList').innerHTML = filtered.map(todayItemHtml).join('');
   $('todayEmpty').hidden = filtered.length > 0;
+  const emptyTitle = document.querySelector('#todayEmpty h3');
+  const emptyText = document.querySelector('#todayEmpty p');
+  if (emptyTitle && emptyText) {
+    if (state.todayTab === 'favorites') {
+      emptyTitle.textContent = '还没有重点收藏';
+      emptyText.textContent = '在插件卡片或来源管理里点 ★ 即可把重要源点置顶收藏。';
+    } else {
+      emptyTitle.textContent = '今日暂无新增或更新';
+      emptyText.textContent = '下次同步后，新插件和新版本会自动出现在这里。';
+    }
+  }
 
   const sync = (state.overview && state.overview.sync) || {};
   let notice = '';
@@ -1416,53 +1476,255 @@ function openSettings() {
   $('settingsDir').value = state.config.downloadDir || '';
   $('settingsKeepOld').checked = !state.config.deleteOldVersions;
   $('settingsAutoSync').checked = Boolean(state.config.autoSyncOnStart);
-  $('settingsSourceUrl').value = '';
-  renderCustomSources();
   showModal('settingsModal');
 }
 
-/* ---------- 自定义更新检测来源 ---------- */
-function renderCustomSources() {
-  const list = $('settingsSourceList');
-  const sources = Array.isArray(state.config.customSources) ? state.config.customSources : [];
-  if (!sources.length) {
-    list.innerHTML = '<p class="muted source-empty">还没有添加自定义来源。</p>';
-    return;
+/* ---------- 来源管理 ---------- */
+function sourceCategoryOptions(selectedId) {
+  const cats = state.categories.slice().sort((a, b) => (b.repoCount || 0) - (a.repoCount || 0));
+  const hasCustom = cats.some((c) => c.id === 'custom');
+  const opts = cats.map(
+    (c) => `<option value="${esc(c.id)}"${c.id === selectedId ? ' selected' : ''}>${esc(c.name)}</option>`
+  );
+  if (!hasCustom) {
+    opts.push(`<option value="custom"${selectedId === 'custom' ? ' selected' : ''}>自定义来源</option>`);
   }
-  list.innerHTML = sources
-    .map(
-      (s) => `
-      <div class="source-item" data-fullname="${esc(s.fullName)}">
-        <a class="source-name" href="${esc(s.url || `https://github.com/${s.fullName}`)}" target="_blank" rel="noopener">${esc(s.fullName)}</a>
-        <span class="source-added muted">${esc(String(s.addedAt || '').slice(0, 10))}</span>
-        <button class="icon-btn source-del" data-del-source="${esc(s.fullName)}" title="移除" aria-label="移除 ${esc(s.fullName)}">
-          <svg viewBox="0 0 24 24" class="icon"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-        </button>
-      </div>`
-    )
-    .join('');
+  return opts.join('');
 }
 
-async function addCustomSource() {
-  const input = $('settingsSourceUrl');
+function openSourcesModal() {
+  $('sourceUrlInput').value = '';
+  $('sourcePreview').hidden = true;
+  $('sourcePreview').innerHTML = '';
+  renderSourceList();
+  showModal('sourcesModal');
+}
+
+async function parseSource() {
+  const input = $('sourceUrlInput');
   const url = input.value.trim();
   if (!url) {
     toast('请先填写 GitHub 仓库地址', 'error');
     return;
   }
+  const btn = $('sourceParseBtn');
+  btn.disabled = true;
+  btn.textContent = '解析中...';
   try {
-    const res = await api('/api/custom-sources', {
+    const res = await api('/api/custom-sources/preview', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ url })
     });
-    state.config.customSources = res.sources || [];
-    input.value = '';
-    renderCustomSources();
-    toast(`已添加来源：${res.source.fullName}，下次同步生效`, 'success');
+    renderSourcePreview(res.preview);
   } catch (err) {
-    toast(err.message || '添加失败', 'error');
+    $('sourcePreview').hidden = true;
+    toast(err.message || '解析失败', 'error');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '解析';
   }
+}
+
+function renderSourcePreview(p) {
+  const box = $('sourcePreview');
+  box.hidden = false;
+  box.innerHTML = `
+    <div class="preview-card">
+      <div class="preview-head">
+        <div>
+          <strong>${esc(p.fullName)}</strong>
+          <div class="preview-meta muted">
+            <span>★ ${formatNumber(p.stars)}</span>
+            <span>${esc(p.language || '未知语言')}</span>
+            ${p.pushedAt ? `<span>最近提交 ${esc(String(p.pushedAt).slice(0, 10))}</span>` : ''}
+          </div>
+        </div>
+        <span class="preview-badge">解析成功</span>
+      </div>
+      ${p.descriptionOriginal ? `<p class="preview-original muted">原文：${esc(p.descriptionOriginal)}</p>` : ''}
+      <label class="field tight">
+        <span>中文介绍（可编辑）</span>
+        <textarea id="previewDescZh" rows="3" spellcheck="false">${esc(p.descriptionZh || p.descriptionOriginal || '')}</textarea>
+        <small class="muted">${p.descriptionZh ? '已自动翻译，可按需修改' : '未获取到自动翻译，可手动填写'}</small>
+      </label>
+      <div class="preview-row">
+        <label class="field tight">
+          <span>归入分类</span>
+          <select id="previewCategory" class="select">${sourceCategoryOptions(p.suggestedCategoryId || 'custom')}</select>
+          <small class="muted">已根据仓库信息给出建议分类，可手动调整</small>
+        </label>
+        <label class="preview-fav">
+          <input type="checkbox" id="previewFavorite" />
+          <span>设为重点收藏</span>
+        </label>
+      </div>
+      <div class="preview-actions">
+        <button class="btn ghost" type="button" id="previewCancel">取消</button>
+        <button class="btn primary" type="button" id="previewSave">保存来源</button>
+      </div>
+    </div>`;
+  $('previewCancel').addEventListener('click', () => {
+    box.hidden = true;
+    box.innerHTML = '';
+  });
+  $('previewSave').addEventListener('click', () => savePreviewSource(p));
+}
+
+async function savePreviewSource(p) {
+  const btn = $('previewSave');
+  const wantFav = Boolean($('previewFavorite') && $('previewFavorite').checked);
+  btn.disabled = true;
+  try {
+    const res = await api('/api/custom-sources', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        url: p.url,
+        name: p.name,
+        categoryId: $('previewCategory').value,
+        descriptionOriginal: p.descriptionOriginal,
+        descriptionZh: $('previewDescZh').value
+      })
+    });
+    state.config.customSources = res.sources || [];
+    if (wantFav) {
+      await api('/api/favorites', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fullName: res.source.fullName, favorite: true })
+      });
+      state.config.favorites = state.config.favorites || [];
+      if (!state.config.favorites.some((x) => x.toLowerCase() === res.source.fullName.toLowerCase())) {
+        state.config.favorites.push(res.source.fullName);
+      }
+    }
+    $('sourcePreview').hidden = true;
+    $('sourcePreview').innerHTML = '';
+    $('sourceUrlInput').value = '';
+    renderSourceList();
+    renderCategories();
+    toast(
+      `已保存来源：${res.source.fullName}${wantFav ? '，并设为重点收藏（同步后显示）' : ''}，下次同步生效`,
+      'success'
+    );
+  } catch (err) {
+    toast(err.message || '保存失败', 'error');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function renderSourceList() {
+  const list = $('sourceList');
+  const sources = Array.isArray(state.config.customSources) ? state.config.customSources : [];
+  const favs = (state.config.favorites || []).map((x) => String(x).toLowerCase());
+  $('sourceCount').textContent = `${sources.length} 个`;
+  $('sourcesCount').textContent = sources.length;
+  if (!sources.length) {
+    list.innerHTML = '<p class="muted source-empty">还没有添加自定义来源。</p>';
+    return;
+  }
+  list.innerHTML = sources
+    .map((s) => {
+      const cat = catByKey.get(s.categoryId);
+      const isFav = favs.indexOf(String(s.fullName).toLowerCase()) !== -1;
+      return `
+      <div class="source-item source-item-rich">
+        <button class="fav-btn${isFav ? ' active' : ''}" data-fav-source="${esc(s.fullName)}" title="${isFav ? '取消重点收藏' : '设为重点收藏'}">★</button>
+        <div class="source-main">
+          <div class="source-title">
+            <a class="source-name" href="${esc(s.url || `https://github.com/${s.fullName}`)}" target="_blank" rel="noopener">${esc(s.fullName)}</a>
+            <span class="source-cat">${esc(cat ? cat.name : '自定义来源')}</span>
+          </div>
+          <p class="source-desc muted">${esc(s.descriptionZh || s.descriptionOriginal || '暂无介绍')}</p>
+          <div class="source-actions">
+            <button class="link-btn" data-edit-source="${esc(s.fullName)}">编辑</button>
+            <button class="link-btn danger" data-del-source="${esc(s.fullName)}">移除</button>
+            <span class="source-added muted">${esc(String(s.addedAt || '').slice(0, 10))}</span>
+          </div>
+        </div>
+      </div>`;
+    })
+    .join('');
+}
+
+function editSource(fullName) {
+  const src = (state.config.customSources || []).find(
+    (x) => String(x.fullName).toLowerCase() === String(fullName).toLowerCase()
+  );
+  if (!src) return;
+  const box = $('sourcePreview');
+  box.hidden = false;
+  box.innerHTML = `
+    <div class="preview-card">
+      <div class="preview-head">
+        <div><strong>编辑 ${esc(src.fullName)}</strong></div>
+        <span class="preview-badge">编辑中</span>
+      </div>
+      ${src.descriptionOriginal ? `<p class="preview-original muted">原文：${esc(src.descriptionOriginal)}</p>` : ''}
+      <label class="field tight">
+        <span>中文介绍</span>
+        <textarea id="previewDescZh" rows="3" spellcheck="false">${esc(src.descriptionZh || '')}</textarea>
+      </label>
+      <label class="field tight">
+        <span>归入分类</span>
+        <select id="previewCategory" class="select">${sourceCategoryOptions(src.categoryId || 'custom')}</select>
+      </label>
+      <div class="preview-actions">
+        <button class="btn ghost" type="button" id="previewRefresh">重新抓取并翻译</button>
+        <button class="btn ghost" type="button" id="previewCancel">取消</button>
+        <button class="btn primary" type="button" id="previewSave">保存修改</button>
+      </div>
+    </div>`;
+  $('previewCancel').addEventListener('click', () => {
+    box.hidden = true;
+    box.innerHTML = '';
+  });
+  $('previewRefresh').addEventListener('click', async () => {
+    const btn = $('previewRefresh');
+    btn.disabled = true;
+    btn.textContent = '抓取中...';
+    try {
+      const res = await api('/api/custom-sources/preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: src.url, refresh: true })
+      });
+      const p = res.preview;
+      $('previewDescZh').value = p.descriptionZh || p.descriptionOriginal || '';
+      $('previewCategory').value = src.categoryId && [...$('previewCategory').options].some((o) => o.value === src.categoryId)
+        ? src.categoryId
+        : p.suggestedCategoryId;
+      toast('已重新抓取并翻译，请确认后保存', 'success');
+    } catch (err) {
+      toast(err.message || '抓取失败', 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '重新抓取并翻译';
+    }
+  });
+  $('previewSave').addEventListener('click', async () => {
+    try {
+      const res = await api('/api/custom-sources', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fullName: src.fullName,
+          categoryId: $('previewCategory').value,
+          descriptionZh: $('previewDescZh').value
+        })
+      });
+      state.config.customSources = res.sources || [];
+      box.hidden = true;
+      box.innerHTML = '';
+      renderSourceList();
+      renderCategories();
+      toast('已保存修改，下次同步生效', 'success');
+    } catch (err) {
+      toast(err.message || '保存失败', 'error');
+    }
+  });
 }
 
 async function removeCustomSource(fullName) {
@@ -1473,11 +1735,35 @@ async function removeCustomSource(fullName) {
       body: JSON.stringify({ fullName })
     });
     state.config.customSources = res.sources || [];
-    renderCustomSources();
+    renderSourceList();
+    renderCategories();
     toast(`已移除来源：${fullName}`, 'success');
   } catch (err) {
     toast(err.message || '移除失败', 'error');
   }
+}
+
+/* ---------- 重点收藏 ---------- */
+async function toggleFavoriteOf(fullName) {
+  try {
+    const res = await api('/api/favorites', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fullName })
+    });
+    state.config.favorites = res.favorites || [];
+    renderRepos();
+    renderCategories();
+    renderToday();
+    toast(res.favorite ? `已重点收藏：${fullName}` : `已取消收藏：${fullName}`, 'success');
+  } catch (err) {
+    toast(err.message || '操作失败', 'error');
+  }
+}
+
+function isFavorite(fullName) {
+  const favs = state.config.favorites || [];
+  return favs.some((x) => String(x).toLowerCase() === String(fullName).toLowerCase());
 }
 
 async function saveSettings() {
@@ -1528,13 +1814,28 @@ function bindEvents() {
     });
   });
   $('settingsBtn').addEventListener('click', openSettings);
-  $('settingsSourceAdd').addEventListener('click', addCustomSource);
-  $('settingsSourceUrl').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') addCustomSource();
+  $('settingsOpenSources').addEventListener('click', () => {
+    hideModal('settingsModal');
+    openSourcesModal();
   });
-  $('settingsSourceList').addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-del-source]');
-    if (btn) removeCustomSource(btn.dataset.delSource);
+  $('sourcesBtn').addEventListener('click', openSourcesModal);
+  $('sourceParseBtn').addEventListener('click', parseSource);
+  $('sourceUrlInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') parseSource();
+  });
+  $('sourceList').addEventListener('click', (e) => {
+    const del = e.target.closest('[data-del-source]');
+    if (del) {
+      removeCustomSource(del.dataset.delSource);
+      return;
+    }
+    const edit = e.target.closest('[data-edit-source]');
+    if (edit) {
+      editSource(edit.dataset.editSource);
+      return;
+    }
+    const fav = e.target.closest('[data-fav-source]');
+    if (fav) toggleFavoriteOf(fav.dataset.favSource);
   });
   $('clearSelBtn').addEventListener('click', () => {
     state.selected.clear();
@@ -1641,6 +1942,13 @@ function bindEvents() {
   });
 
   $('repoGrid').addEventListener('click', (event) => {
+    const favBtn = event.target.closest('button[data-fav-key]');
+    if (favBtn) {
+      const key = favBtn.getAttribute('data-fav-key');
+      const repo = repoByKey.get(key);
+      if (repo) toggleFavoriteOf(repo.fullName);
+      return;
+    }
     const assetBtn = event.target.closest('button[data-assets]');
     if (assetBtn) {
       const card = assetBtn.closest('.repo-card');
