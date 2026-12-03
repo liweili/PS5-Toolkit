@@ -5,7 +5,9 @@ $Csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (-not (Test-Path $Csc)) { throw "csc.exe not found: $Csc" }
 
 $Out = Join-Path $PSScriptRoot 'PS5HubDesktop.exe'
-& $Csc /nologo /target:winexe /out:$Out `
+$Icon = Join-Path $PSScriptRoot '..\dist\installer\app.ico'
+if (-not (Test-Path $Icon)) { $Icon = Join-Path $PSScriptRoot 'app.ico' }
+& $Csc /nologo /target:winexe /out:$Out /win32icon:$Icon `
   /r:System.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll `
   /r:System.Net.Http.dll /r:System.Web.Extensions.dll /r:System.Core.dll `
   /r:"$PSScriptRoot\Microsoft.Web.WebView2.Core.dll" `

@@ -86,6 +86,10 @@ if (Test-Path $DesktopExe) {
 # uninstall.ps1
 Copy-Item (Join-Path $ScriptDir 'uninstall.ps1') (Join-Path $StageDir 'uninstall.ps1') -Force
 
+# app.ico（多尺寸图标，供窗口与快捷方式使用）
+$IconPath = Join-Path $ScriptDir 'app.ico'
+if (Test-Path $IconPath) { Copy-Item $IconPath (Join-Path $StageDir 'app.ico') -Force }
+
 # ---------- start.bat（启动原生桌面程序，内置 node 后端由其自动拉起） ----------
 $startBat = @'
 @echo off
