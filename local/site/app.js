@@ -133,6 +133,9 @@ function applyStaticMode() {
     body.static-mode #cheatsBtn,
     body.static-mode #settingsBtn,
     body.static-mode #openDirBtn,
+    body.static-mode #sourcesBtn,
+    body.static-mode .card-fav,
+    body.static-mode .fav-btn,
     body.static-mode .sync-state { display: none !important; }
   `;
   document.head.appendChild(style);
@@ -1745,6 +1748,10 @@ async function removeCustomSource(fullName) {
 
 /* ---------- 重点收藏 ---------- */
 async function toggleFavoriteOf(fullName) {
+  if (STATIC_MODE) {
+    toast('只读预览版不支持收藏，请使用桌面软件版', 'info');
+    return;
+  }
   try {
     const res = await api('/api/favorites', {
       method: 'POST',

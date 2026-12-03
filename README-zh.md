@@ -7,15 +7,13 @@
 
 ## 项目简介
 
-PS5-Toolkit 是一个**完全本地运行**的 PS5 资源管理工具。它在你自己电脑上启动一个轻量 Node.js 服务（默认 `http://127.0.0.1:8123`），用浏览器打开即是中文控制台，把「插件仓库浏览 / 每日更新 / 按需下载 / 金手指同步 / 游戏资源入口」收在一个页面里。
+PS5-Toolkit 是一个**完全本地运行**的 PS5 资源管理工具，现为**原生 Windows 桌面软件**。安装后双击「PS5 插件更新中心」打开独立窗口，把「插件仓库浏览 / 每日更新 / 按需下载 / 金手指同步 / 游戏资源入口」收在一个界面里。
 
-不依赖第三方服务、不需要登录账号、不上传任何数据。所有运行状态与下载记录保存在本地 `local/state/`，删除该目录即彻底清除。
+不依赖第三方服务、不需要登录账号、不上传任何数据。内置 Node.js 运行时，无需额外安装环境；所有运行状态与下载记录保存在安装目录下，卸载即彻底清除。
 
-## 在线预览（只读）
+## 桌面软件
 
-不想安装也可以先打开看看：**<https://liweili.github.io/PS5-Toolkit/>**
-
-线上是只读版本：浏览、搜索、筛选全部插件，点「下载」直接跳转 GitHub Release 附件。同步、金手指、下载记录、自定义下载目录这些依赖本地服务的功能仅在本地版可用。
+界面为原生 WinForms 实现（非浏览器页面），启动时自动在后台拉起本地数据服务（`127.0.0.1:8123`），窗口关闭后服务随之退出。
 
 ## 下载安装
 
@@ -23,29 +21,17 @@ PS5-Toolkit 是一个**完全本地运行**的 PS5 资源管理工具。它在�
 
 | 文件 | 大小 | 说明 |
 |---|---|---|
-| `PS5-Plugin-Hub-Setup.exe` | 32.7 MB | **安装版**，带桌面快捷方式，推荐普通用户 |
-| `PS5-Plugin-Hub.exe` | 32.7 MB | **便携版**，免安装，双击即用 |
-| `PS5-Plugin-Hub.zip` | 1.6 MB | **脚本版**，解压后运行 `local\start.ps1`，适合查看/修改源码 |
+| `PS5-Plugin-Hub-Setup.exe` | 34 MB | **安装版**，带桌面快捷方式，推荐普通用户 |
+| `PS5-Plugin-Hub.exe` | 34 MB | **便携版**，免安装，双击即用 |
+| `PS5-Plugin-Hub.zip` | 34 MB | **绿色版**，解压后运行 `start.bat` |
 
-> 系统要求：Windows 10 / 11 + Node.js 18+（Git 可选，未安装时自动改用 GitHub 直连下载）。
+> 系统要求：Windows 10 / 11（64 位）。内置 Node.js 运行时，无需另行安装。
 
 ## 界面预览
 
-**① 今日插件更新** — 只列出当天新增与版本变化的插件，显示版本号对比与文件大小，可直接勾选下载
-
 <img src="docs/screenshots/01-today-updates.jpg" width="1100" alt="今日插件更新">
 
-**② 首页效果** — 分类侧栏 + 统计卡片 + 插件卡片网格，支持关键词搜索与多字段排序
-
-<img src="docs/screenshots/02-home.jpg" width="1100" alt="首页效果">
-
-**③ 金手指更新及记录显示** — 数据来源 [TeeKay87/HEN-Cheats-Collection](https://github.com/TeeKay87/HEN-Cheats-Collection)，含 Git 提交记录、版本历史与中文对照
-
-<img src="docs/screenshots/03-cheats.jpg" width="1100" alt="金手指更新及记录">
-
-**④ 设置** — 自定义下载路径；金手指通过 Git 拉取到本地，下载文件同样保存到本地并按规则命名
-
-<img src="docs/screenshots/05-settings.jpg" width="1100" alt="设置">
+**今日插件更新** — 只列出当天新增与版本变化的插件，显示版本号对比与文件大小，可直接勾选下载；「重点收藏」页签汇总收藏仓库的最新版本。
 
 ## 具体功能
 
@@ -86,52 +72,46 @@ PS5-Toolkit 是一个**完全本地运行**的 PS5 资源管理工具。它在�
 
 ### 6. 工程与打包
 
-- 纯 Node.js 实现，**零第三方运行时依赖**，无需 `npm install`
-- 前端为原生 HTML / CSS / JS，无框架、无构建步骤
-- 响应式布局，手机 / 平板 / 桌面均可使用
-- PowerShell 安装脚本自动检测 Node.js / Git，缺失时引导安装
-- Electron 安装包构建脚本，产出可分发的 `PS5-Plugin-Hub.zip` 与桌面快捷方式
+- 桌面界面：C# WinForms（.NET Framework 4.8），单文件 exe，原生窗口与列表绘制
+- 数据后端：纯 Node.js 实现，**零第三方依赖**，无需 `npm install`，由桌面程序自动拉起
+- 安装包：C# 自解压安装器，支持 `/silent` 静默安装与自定义目录，自动创建桌面与开始菜单快捷方式
+- 卸载时自动停止后台进程并清理安装目录
 
 ## 与原版差异
 
 | 维度 | 原版 nexgen999/PS5-Repository-List | 本项目 PS5-Toolkit |
 |---|---|---|
 | 界面语言 | 法语 | 全中文（字段级翻译） |
-| 部署形态 | 静态页 + 定时脚本 | 本地 Node.js 服务 + 浏览器控制台 |
+| 部署形态 | 静态页 + 定时脚本 | Windows 桌面程序 + 内置本地数据服务 |
 | 下载方式 | 跳转链接 | 页内勾选、断点续传、旧版清理、下载历史 |
 | 更新提醒 | 无 | 今日更新弹窗 + 新增/更新识别 |
 | 金手指 | 无 | HEN Cheats 同步 + 版本历史 + 翻译 |
 | 游戏资源 | 无 | 一键打开 2468c.com 资源站 |
-| 安装分发 | 源码使用 | PowerShell 安装器 + Electron 打包 |
+| 安装分发 | 源码使用 | 桌面安装包（静默安装）+ 便携版 |
 
 ## 安装（Windows）
 
-1. 下载最新 Release 中的 `PS5-Plugin-Hub.zip`
-2. 解压到任意目录
-3. 右键 `install.ps1` → **使用 PowerShell 运行**
-   - 若提示执行策略限制，先在 PowerShell 中运行：
-
-     ```powershell
-     Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
-     ```
-
-4. 安装脚本自动检测 Node.js（必需）与 Git（推荐），缺失时打开官方下载页
-5. 安装完成后桌面生成「PS5 插件更新中心」快捷方式，双击启动
+1. 下载最新 Release 中的 `PS5-Plugin-Hub-Setup.exe`
+2. 双击运行，选择安装目录后点击「安装」
+3. 安装完成后自动启动桌面程序，桌面与开始菜单生成「PS5 插件更新中心」快捷方式
+4. 卸载：开始菜单 →「卸载 PS5 插件更新中心」
 
 ### 系统要求
 
-- **Node.js** 18+（必需，用于运行本地服务）
-- **Git**（推荐，同步更快；未安装时自动改用 GitHub 直连下载）
-- Windows 10 / 11
+- Windows 10 / 11（64 位）
+- 无需安装 Node.js（运行时已内置）
+- Git 可选（有则同步更快，无则走 GitHub 直连）
 
 ## 从源码构建安装包
 
 ```powershell
-cd dist
-powershell -ExecutionPolicy Bypass -File build-installer.ps1
+# 1. 编译桌面程序（需 .NET Framework 4.8 自带的 csc.exe）
+#    源码：desktop/PS5HubDesktop.cs、desktop/Dialogs.cs
+# 2. 构建安装包
+powershell -ExecutionPolicy Bypass -File dist/installer/build-setup.ps1
 ```
 
-生成 `dist/PS5-Plugin-Hub.zip`，上传到 GitHub Release 即可分发。
+生成 `dist/release/PS5-Plugin-Hub-Setup.exe`，上传到 GitHub Release 即可分发。
 
 ## 目录结构
 

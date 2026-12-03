@@ -56,6 +56,22 @@ Copy-Needed (Join-Path $RepoRoot 'local\config.json')    (Join-Path $AppDir 'loc
 Copy-Needed (Join-Path $RepoRoot 'local\start.ps1')      (Join-Path $AppDir 'local\start.ps1')
 Copy-Needed (Join-Path $RepoRoot 'local\run-daily.ps1')  (Join-Path $AppDir 'local\run-daily.ps1')
 
+# 2.5 桌面程序（原生 WinForms 主界面）
+$DesktopExe = Join-Path $RepoRoot 'desktop\PS5HubDesktop.exe'
+if (Test-Path $DesktopExe) {
+  Copy-Item $DesktopExe (Join-Path $AppDir 'PS5HubDesktop.exe') -Force
+} else {
+  Write-Warning "未找到桌面程序: $DesktopExe，脚本版将退回浏览器方式"
+}
+
+# 2.6 内置 Node.js 运行时（桌面程序依赖它拉起本地服务）
+$NodeExe = 'C:\Program Files\nodejs\node.exe'
+if (Test-Path $NodeExe) {
+  Copy-Item $NodeExe (Join-Path $AppDir 'node.exe') -Force
+} else {
+  Write-Warning "未找到 node.exe: $NodeExe，解压后将依赖系统 Node.js"
+}
+
 # 3. 运行时目录（空骨架，首次启动时生成）
 foreach ($d in @('downloads', 'logs', 'state')) {
   New-Item -ItemType Directory -Path (Join-Path $AppDir "local\$d") -Force | Out-Null

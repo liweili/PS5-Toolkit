@@ -75,43 +75,24 @@ Copy-Needed (Join-Path $RepoRoot 'local\run-daily.ps1')  (Join-Path $StageDir 'l
 # node.exe（运行时）
 Copy-Item $NodeExe (Join-Path $StageDir 'node.exe') -Force
 
+# 桌面程序（原生 WinForms 主界面）
+$DesktopExe = Join-Path $RepoRoot 'desktop\PS5HubDesktop.exe'
+if (Test-Path $DesktopExe) {
+  Copy-Item $DesktopExe (Join-Path $StageDir 'PS5HubDesktop.exe') -Force
+} else {
+  throw "未找到桌面程序: $DesktopExe，请先构建 desktop/PS5HubDesktop.exe"
+}
+
 # uninstall.ps1
 Copy-Item (Join-Path $ScriptDir 'uninstall.ps1') (Join-Path $StageDir 'uninstall.ps1') -Force
 
-# ---------- start.bat（使用内置 node.exe，ASCII 兼容中文 Windows cmd） ----------
+# ---------- start.bat（启动原生桌面程序，内置 node 后端由其自动拉起） ----------
 $startBat = @'
 @echo off
 setlocal
 cd /d "%~dp0"
-
-REM Check if server is already running
-powershell -NoProfile -Command "try { $r = Invoke-WebRequest -Uri 'http://127.0.0.1:8123/api/ping' -UseBasicParsing -TimeoutSec 2; if ($r.StatusCode -eq 200) { exit 0 } } catch {}; exit 1" >nul 2>nul
-if %errorlevel% equ 0 (
-  start "" "http://127.0.0.1:8123/?today=1"
-  exit /b 0
-)
-
-REM Start server with bundled node.exe (truly detached via VBScript)
-echo Set WshShell = CreateObject("WScript.Shell") > "%temp%\ps5-run.vbs"
-echo WshShell.Run """%~dp0node.exe"" --use-system-ca ""local\scripts\server.js""", 0, False >> "%temp%\ps5-run.vbs"
-cscript //nologo "%temp%\ps5-run.vbs"
-del "%temp%\ps5-run.vbs" >nul 2>nul
-
-set /a tries=0
-:wait
-powershell -NoProfile -Command "try { $r = Invoke-WebRequest -Uri 'http://127.0.0.1:8123/api/ping' -UseBasicParsing -TimeoutSec 2; if ($r.StatusCode -eq 200) { exit 0 } } catch {}; exit 1" >nul 2>nul
-if %errorlevel% equ 0 (
-  start "" "http://127.0.0.1:8123/?today=1"
-  exit /b 0
-)
-set /a tries+=1
-if %tries% geq 30 (
-  echo Start failed. Please check logs.
-  pause
-  exit /b 1
-)
-timeout /t 1 /nobreak >nul
-goto wait
+start "" "%~dp0PS5HubDesktop.exe"
+exit /b 0
 '@
 [System.IO.File]::WriteAllText((Join-Path $StageDir 'start.bat'), $startBat, (New-Object System.Text.UTF8Encoding $false))
 

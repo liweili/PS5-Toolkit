@@ -427,7 +427,17 @@ namespace Ps5PluginHub
             }
 
             status("Starting app...");
-            if (File.Exists(startBat))
+            string desktopExe = Path.Combine(installDir, "PS5HubDesktop.exe");
+            if (File.Exists(desktopExe))
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = desktopExe,
+                    WorkingDirectory = installDir,
+                    UseShellExecute = true
+                });
+            }
+            else if (File.Exists(startBat))
             {
                 Process.Start(new ProcessStartInfo
                 {
@@ -440,8 +450,6 @@ namespace Ps5PluginHub
             }
 
             System.Threading.Thread.Sleep(1500);
-            try { Process.Start("http://127.0.0.1:" + Port); } catch { }
-
             status("Done.");
         }
     }

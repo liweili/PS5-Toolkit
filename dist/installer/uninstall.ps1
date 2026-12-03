@@ -41,6 +41,7 @@ try {
       return ($cl -like "*$InstallDir*" -or $cl -like '*local\scripts\server.js*' -or $cl -like '*local/scripts/server.js*')
     }
     if ($_.Name -eq 'cmd.exe') { return ($cl -like "*$InstallDir*" -and $cl -like '*start.bat*') }
+    if ($_.Name -eq 'PS5HubDesktop.exe') { return ($cl -like "*$InstallDir*") }
     return $false
   } | ForEach-Object {
     try { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } catch {}
