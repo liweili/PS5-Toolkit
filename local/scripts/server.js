@@ -1937,6 +1937,35 @@ async function handleApi(req, res, pathname, searchParams) {
     const day = daily.days && daily.days[today] ? daily.days[today] : null;
     const downloads = readJson(DOWNLOADS_PATH, {});
     const repos = dedupeRepos(db ? db.repos : []);
+    // 已收藏但不在当前数据源中的仓库（被删除/改名）：补一条占位，保证重点收藏里可见并可取消
+    const favNames = new Set(repos.map((r) => String(r.fullName || '').toLowerCase()));
+    for (const fav of (Array.isArray(cfg.favorites) ? cfg.favorites : [])) {
+      const favKey = String(fav || '').toLowerCase();
+      if (!favKey || favNames.has(favKey)) continue;
+      favNames.add(favKey);
+      const parts = String(fav).split('/');
+      repos.push({
+        key: favKey + '@custom',
+        fullName: String(fav),
+        name: parts[1] || String(fav),
+        owner: parts[0] || '',
+        url: 'https://github.com/' + fav,
+        htmlUrl: 'https://github.com/' + fav,
+        description: '该仓库已不在当前数据源中（可能已删除或改名），可取消收藏',
+        customNotes: '',
+        tags: ['已失效'],
+        categoryId: 'custom',
+        stars: 0,
+        forks: 0,
+        openIssues: 0,
+        language: '',
+        license: '',
+        pushedAt: '',
+        updatedAt: '',
+        latestRelease: null,
+        missing: true
+      });
+    }
     const categories = withDedupedCounts(db ? db.categories : [], repos);
     if (day) {
       day.added = dedupeItems(day.added);
