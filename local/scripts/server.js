@@ -1440,11 +1440,26 @@ function cancelJob(job) {
 const MULTI_CONN_MIN_SIZE = 16 * 1024 * 1024;
 const CONN_COUNT = 4;
 
+// GitHub 附件下载通道：镜像优先（国内更稳定），直连兜底
+const GITHUB_MIRRORS = [
+  'https://ghfast.top/',
+  'https://gh-proxy.com/',
+  'https://ghproxy.net/'
+];
+
+function downloadUrls(url) {
+  if (!/^https:\/\/(github\.com|objects\.githubusercontent\.com)\//i.test(url)) return [url];
+  const list = GITHUB_MIRRORS.map((mirror) => mirror + url);
+  list.push(url);
+  return list;
+}
+
 // 读取网络流并用 writeSync 直接写文件（避免流缓冲在慢速网络下长时间不落盘）
 // fd 以 'w' 或 'a' 打开，写入位置由系统自动推进
 async function pumpStream(job, file, res, fd, controller) {
   const reader = res.body.getReader();
   const started = Date.now();
+  let lastDataAt = Date.now();
   for (;;) {
     if (file.cancelled || job.cancelRequested) {
       controller.abort();
@@ -1456,7 +1471,10 @@ async function pumpStream(job, file, res, fd, controller) {
     fs.writeSync(fd, buf);
     file.received += buf.length;
     job.doneBytes += buf.length;
+    lastDataAt = Date.now();
     if (Date.now() - started > 30 * 60 * 1000) throw new Error('下载超时');
+    // 60 秒没有任何数据：中断当前通道，交给上层切换镜像重试
+    if (Date.now() - lastDataAt > 60 * 1000) throw new Error('网络长时间无响应，切换下载通道');
   }
   if (file.cancelled || job.cancelRequested) {
     throw Object.assign(new Error('已取消'), { code: 'CANCELLED' });
@@ -1464,7 +1482,8 @@ async function pumpStream(job, file, res, fd, controller) {
 }
 
 // 单连接下载（支持 .part 断点续传）
-async function downloadSingle(job, file, url, tmp) {
+async function downloadSingleOnce(job, file, url, tmp) {
+  const prevReceived = Number(file.received) || 0;
   let existing = 0;
   try { if (fs.existsSync(tmp)) existing = fs.statSync(tmp).size; } catch {}
   // 残片比目标还大：数据异常，删除重下
@@ -1475,7 +1494,7 @@ async function downloadSingle(job, file, url, tmp) {
   // 上次其实已经下完，只是没来得及改名
   if (file.size > 0 && existing === file.size) {
     file.received = existing;
-    job.doneBytes += existing;
+    job.doneBytes += existing - prevReceived;
     return;
   }
 
@@ -1495,7 +1514,7 @@ async function downloadSingle(job, file, url, tmp) {
     const append = existing > 0 && res.status === 206;
     if (append) {
       file.received = existing;
-      job.doneBytes += existing;
+      job.doneBytes += existing - prevReceived;
     }
     fd = fs.openSync(tmp, append ? 'a' : 'w');
     await pumpStream(job, file, res, fd, controller);
@@ -1510,8 +1529,26 @@ async function downloadSingle(job, file, url, tmp) {
   }
 }
 
+// 单连接下载：按镜像通道依次尝试，失败自动切换下一个通道
+async function downloadSingle(job, file, urls, tmp) {
+  const list = Array.isArray(urls) && urls.length ? urls : [urls];
+  let lastErr = null;
+  for (let i = 0; i < list.length; i++) {
+    try {
+      await downloadSingleOnce(job, file, list[i], tmp);
+      return;
+    } catch (err) {
+      lastErr = err;
+      if (err && err.code === 'CANCELLED') throw err;
+      if (file.cancelled || job.cancelRequested) throw err;
+      console.log(`[下载] ${file.name} 单连接通道 ${i + 1}/${list.length} 失败：${err.message}`);
+    }
+  }
+  throw lastErr || new Error('下载失败');
+}
+
 // 多连接分块下载：每块写到 tmp.0 / tmp.1 ...，完成后按顺序拼接成 tmp
-async function downloadChunked(job, file, url, tmp) {
+async function downloadChunked(job, file, urls, tmp) {
   const size = file.size;
   const cs = Math.ceil(size / CONN_COUNT);
   const chunks = [];
@@ -1531,13 +1568,14 @@ async function downloadChunked(job, file, url, tmp) {
     }
     received += c.have;
   }
+  const prevReceived = Number(file.received) || 0;
   file.received = received;
-  job.doneBytes += received;
+  job.doneBytes += received - prevReceived;
 
   await Promise.all(
     chunks
       .filter((c) => c.have < c.len)
-      .map((c) => withRetry(() => downloadChunk(job, file, url, c), `${file.name} 分块${c.index}`))
+      .map((c) => withRetry(() => downloadChunk(job, file, urls, c), `${file.name} 分块${c.index}`))
   );
 
   // 拼接（同步读写，8MB 缓冲）
@@ -1579,7 +1617,7 @@ async function withRetry(fn, label) {
   throw lastErr;
 }
 
-async function downloadChunk(job, file, url, chunk) {
+async function downloadChunkOnce(job, file, url, chunk) {
   const key = `${file.id}#${chunk.index}`;
   const controller = new AbortController();
   job.activeControllers.set(key, controller);
@@ -1613,7 +1651,26 @@ async function downloadChunk(job, file, url, chunk) {
   }
 }
 
+// 分块下载：按镜像通道依次尝试，失败自动切换下一个通道
+async function downloadChunk(job, file, urls, chunk) {
+  const list = Array.isArray(urls) && urls.length ? urls : [urls];
+  let lastErr = null;
+  for (let i = 0; i < list.length; i++) {
+    try {
+      await downloadChunkOnce(job, file, list[i], chunk);
+      return;
+    } catch (err) {
+      lastErr = err;
+      if (err && (err.code === 'FALLBACK_SINGLE' || err.code === 'CANCELLED')) throw err;
+      if (file.cancelled || job.cancelRequested) throw err;
+      console.log(`[下载] ${file.name} 分块${chunk.index} 通道 ${i + 1}/${list.length} 失败：${err.message}`);
+    }
+  }
+  throw lastErr || new Error('下载失败');
+}
+
 async function downloadOneFile(job, file, url, destDir) {
+  const urls = downloadUrls(url);
   ensureDir(destDir);
   // 扁平下载优先使用外层预先算好的 flatName，否则回退到原始文件名
   const finalName = file.flatName || sanitizeSegment(file.name, 'asset');
@@ -1651,7 +1708,7 @@ async function downloadOneFile(job, file, url, destDir) {
     if (file.size >= MULTI_CONN_MIN_SIZE) {
       console.log(`[下载] ${file.name}（${(file.size / 1048576).toFixed(1)}MB）使用 ${CONN_COUNT} 连接分段下载`);
       try {
-        await downloadChunked(job, file, url, tmp);
+        await downloadChunked(job, file, urls, tmp);
       } catch (err) {
         if (err && err.code === 'FALLBACK_SINGLE' && !file.cancelled && !job.cancelRequested) {
           // 回退单连接：清掉分块和已计入的进度，从头下
@@ -1659,13 +1716,13 @@ async function downloadOneFile(job, file, url, destDir) {
           file.received = 0;
           for (let i = 0; i < CONN_COUNT; i++) { try { fs.unlinkSync(`${tmp}.${i}`); } catch {} }
           try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch {}
-          await downloadSingle(job, file, url, tmp);
+          await downloadSingle(job, file, urls, tmp);
         } else {
           throw err;
         }
       }
     } else {
-      await withRetry(() => downloadSingle(job, file, url, tmp), file.name);
+      await withRetry(() => downloadSingle(job, file, urls, tmp), file.name);
     }
 
     if (file.size > 0 && file.received !== file.size) {
