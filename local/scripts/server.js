@@ -2160,6 +2160,29 @@ async function handleApi(req, res, pathname, searchParams) {
     return sendJson(res, 200, result);
   }
 
+  // 保存重点收藏的拖拽排序
+  if (pathname === '/api/favorites/order' && (method === 'PUT' || method === 'POST')) {
+    const body = await readBody(req);
+    const names = Array.isArray(body.fullNames) ? body.fullNames : [];
+    const current = listFavorites();
+    const byLower = new Map(current.map((f) => [String(f).toLowerCase(), f]));
+    const ordered = [];
+    const used = new Set();
+    for (const item of names) {
+      const key = String(item == null ? '' : item).toLowerCase();
+      if (!key || used.has(key) || !byLower.has(key)) continue;
+      used.add(key);
+      ordered.push(byLower.get(key));
+    }
+    // 未出现在排序里的收藏追加到末尾，避免丢收藏
+    for (const fav of current) {
+      const key = String(fav).toLowerCase();
+      if (!used.has(key)) ordered.push(fav);
+    }
+    saveConfig({ favorites: ordered });
+    return sendJson(res, 200, { ok: true, favorites: ordered });
+  }
+
   if (pathname === '/api/download' && method === 'POST') {
     const body = await readBody(req);
     try {

@@ -350,7 +350,7 @@ function renderHead() {
   const shown = filteredRepos().length;
   const title = isFav ? '重点收藏' : cat ? cat.name : '全部插件';
   const desc = isFav
-    ? `已重点收藏 ${favoriteRepos().length} 个源点，始终置顶显示；每次同步后可在「今日更新 → 重点收藏」查看最新版本。`
+    ? `已重点收藏 ${favoriteRepos().length} 个源点，始终置顶显示；拖拽卡片可调整顺序，顺序会自动保存。`
     : cat
       ? `${cat.description || '暂无分类简介'}${cat.originalName ? ` · 原始分类：${cat.originalName}` : ''}`
       : `共 ${state.repos.length} 个插件，来自 ${state.categories.filter((c) => c.repoCount > 0).length} 个分类。`;
@@ -397,6 +397,8 @@ function filteredRepos() {
     list = list.filter((r) => state.todayUpdated.has(r.key));
   }
 
+  // 重点收藏按用户拖拽保存的顺序展示，不参与其它排序
+  if (state.activeCategory === 'favorites') return list;
   if (state.sort === 'stars') {
     list.sort((a, b) => (b.stars || 0) - (a.stars || 0));
   } else if (state.sort === 'name') {
@@ -450,7 +452,7 @@ function cardHtml(r) {
     .join('');
 
   return `
-    <article class="repo-card ${selected ? 'selected' : ''}" data-key="${esc(r.key)}">
+    <article class="repo-card ${selected ? 'selected' : ''}" data-key="${esc(r.key)}" data-fav-name="${esc(r.fullName)}">
       <div class="card-top">
         <label class="check" title="${canDownload ? '选择该插件' : '暂无可下载附件'}">
           <input type="checkbox" data-check="${esc(r.key)}" ${selected ? 'checked' : ''} ${canDownload ? '' : 'disabled'} />
@@ -490,6 +492,63 @@ function renderRepos() {
   const list = filteredRepos();
   $('repoGrid').innerHTML = list.map(cardHtml).join('');
   $('emptyState').hidden = list.length > 0;
+  enableFavDrag();
+}
+
+/* 重点收藏支持拖拽排序，顺序保存到本地配置 */
+let favDragEl = null;
+function enableFavDrag() {
+  const grid = $('repoGrid');
+  const enabled = state.activeCategory === 'favorites' && !STATIC_MODE;
+  grid.classList.toggle('fav-sortable', enabled);
+  grid.querySelectorAll('.repo-card').forEach((card) => {
+    if (!enabled) {
+      card.removeAttribute('draggable');
+      return;
+    }
+    card.draggable = true;
+    card.addEventListener('dragstart', (event) => {
+      favDragEl = card;
+      card.classList.add('dragging');
+      event.dataTransfer.effectAllowed = 'move';
+      try { event.dataTransfer.setData('text/plain', card.dataset.favName || ''); } catch {}
+    });
+    card.addEventListener('dragend', () => {
+      card.classList.remove('dragging');
+      if (favDragEl) {
+        favDragEl = null;
+        saveFavOrder();
+      }
+    });
+    card.addEventListener('dragover', (event) => {
+      event.preventDefault();
+      const dragging = grid.querySelector('.repo-card.dragging');
+      if (!dragging || dragging === card) return;
+      const rect = card.getBoundingClientRect();
+      const after = event.clientX > rect.left + rect.width / 2;
+      grid.insertBefore(dragging, after ? card.nextSibling : card);
+    });
+    card.addEventListener('drop', (event) => event.preventDefault());
+  });
+}
+
+async function saveFavOrder() {
+  const names = [...$('repoGrid').querySelectorAll('.repo-card')]
+    .map((card) => card.dataset.favName)
+    .filter(Boolean);
+  if (!names.length) return;
+  try {
+    const res = await api('/api/favorites/order', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fullNames: names })
+    });
+    state.config.favorites = res.favorites || names;
+    renderHead();
+    toast('收藏顺序已保存', 'success');
+  } catch (err) {
+    toast(`保存排序失败：${err.message}`, 'error');
+  }
 }
 
 /* ---------- 今日更新 ---------- */

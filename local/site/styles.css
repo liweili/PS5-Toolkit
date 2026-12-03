@@ -2443,3 +2443,9 @@ html {
   .h-file-name { max-width: 52vw; }
   .modal-head p { font-size: 11px; }
 }
+
+/* 重点收藏拖拽排序 */
+#repoGrid.fav-sortable .repo-card { cursor: grab; }
+#repoGrid.fav-sortable .repo-card:active { cursor: grabbing; }
+.repo-card.dragging { opacity: .55; outline: 2px dashed rgba(96, 165, 250, .9); outline-offset: 2px; }
+
