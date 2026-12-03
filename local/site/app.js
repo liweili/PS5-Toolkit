@@ -83,10 +83,9 @@ function toast(message, type) {
   el.textContent = message;
   wrap.appendChild(el);
   setTimeout(() => {
-    el.style.opacity = '0';
-    el.style.transition = 'opacity .2s ease';
-    setTimeout(() => el.remove(), 220);
-  }, 3600);
+    el.classList.add('hide');
+    setTimeout(() => el.remove(), 260);
+  }, 4000);
 }
 
 async function api(path, options = {}) {
