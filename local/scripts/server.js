@@ -1207,9 +1207,34 @@ function latestSync() {
   return readJson(SYNC_PATH, { at: null, ok: false, firstRun: false });
 }
 
-function startSync(network) {
+const SYNC_TIMEOUT_MS = 5 * 60 * 1000;
+
+function stopSyncProcess() {
+  try {
+    if (syncState.process) syncState.process.kill();
+  } catch {}
+  syncState.running = false;
+  syncState.process = null;
+  syncState.finishedAt = nowLocal();
+}
+
+// 同步看门狗：运行超过 5 分钟视为卡死，自动终止，允许重新同步
+function checkSyncWatchdog() {
+  if (!syncState.running || !syncState.startedAt) return;
+  const started = new Date(String(syncState.startedAt).replace(' ', 'T')).getTime();
+  if (!Number.isFinite(started)) return;
+  if (Date.now() - started > SYNC_TIMEOUT_MS) {
+    stopSyncProcess();
+    syncState.lastError = '同步超时，已自动终止，可重新同步';
+  }
+}
+
+function startSync(network, force) {
   if (syncState.running) {
-    return { started: false, running: true, message: '同步任务已在运行' };
+    if (!force) {
+      return { started: false, running: true, message: '同步任务已在运行' };
+    }
+    stopSyncProcess();
   }
   syncState.running = true;
   syncState.startedAt = nowLocal();
@@ -1232,12 +1257,14 @@ function startSync(network) {
   child.stdout.on('data', collect);
   child.stderr.on('data', collect);
   child.on('close', (code) => {
+    if (syncState.process !== child) return; // 已被强制重启或终止，忽略旧进程回调
     syncState.running = false;
     syncState.finishedAt = nowLocal();
     syncState.process = null;
     if (code !== 0) syncState.lastError = `同步脚本退出码 ${code}`;
   });
   child.on('error', (err) => {
+    if (syncState.process !== child) return;
     syncState.running = false;
     syncState.finishedAt = nowLocal();
     syncState.lastError = err.message;
@@ -1855,6 +1882,7 @@ async function handleApi(req, res, pathname, searchParams) {
   }
 
   if (pathname === '/api/sync' && method === 'GET') {
+    checkSyncWatchdog();
     return sendJson(res, 200, {
       ...latestSync(),
       running: syncState.running,
@@ -1867,7 +1895,9 @@ async function handleApi(req, res, pathname, searchParams) {
   }
 
   if (pathname === '/api/sync' && method === 'POST') {
-    if (syncState.running) {
+    const force = new URL(req.url, 'http://127.0.0.1').searchParams.get('force') === '1';
+    checkSyncWatchdog();
+    if (syncState.running && !force) {
       return sendJson(res, 200, { started: false, running: true, message: '同步任务已在运行' });
     }
     // 先探测 GitHub：不通 / 超时则直接终止，不启动同步脚本
@@ -1883,7 +1913,7 @@ async function handleApi(req, res, pathname, searchParams) {
         latency: net.latency
       });
     }
-    const result = startSync(net);
+    const result = startSync(net, force);
     return sendJson(res, 200, { ...result, network: net });
   }
 

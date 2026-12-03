@@ -1031,8 +1031,9 @@ async function openDownloadedFile(filePath, dir) {
 /* ---------- 同步 ---------- */
 function updateSyncButton() {
   const btn = $('syncBtn');
-  btn.disabled = state.syncRunning;
-  btn.innerHTML = `${SYNC_ICON}${state.syncRunning ? '同步中...' : '立即同步'}`;
+  btn.disabled = false;
+  btn.innerHTML = `${SYNC_ICON}${state.syncRunning ? '同步中…（可重试）' : '立即同步'}`;
+  btn.title = state.syncRunning ? '若长时间无响应，点击可强制重新开始' : '';
 }
 
 function updateSyncUI(sync) {
@@ -1103,8 +1104,8 @@ function showNetworkError(info) {
   toast(timeout ? 'GitHub 连接超时，同步已终止' : '无法连接 GitHub，同步已终止', 'error');
 }
 
-async function runSync(silent) {
-  if (state.syncRunning) {
+async function runSync(silent, force) {
+  if (state.syncRunning && !force) {
     if (!silent) toast('同步正在进行中，请稍候', 'info');
     return null;
   }
@@ -1113,7 +1114,7 @@ async function runSync(silent) {
   updateSyncUI({ running: true });
   try {
     // 服务端会先探测 GitHub 连通性，不通或超时会直接返回 networkError，不启动同步。
-    const start = await api('/api/sync', { method: 'POST' });
+    const start = await api('/api/sync' + (force ? '?force=1' : ''), { method: 'POST' });
     if (start && start.networkError) {
       showNetworkError(start);
       state.syncRunning = false;
@@ -1810,7 +1811,15 @@ async function saveSettings() {
 
 /* ---------- 事件绑定 ---------- */
 function bindEvents() {
-  $('syncBtn').addEventListener('click', () => runSync(false));
+  $('syncBtn').addEventListener('click', () => {
+    if (state.syncRunning) {
+      if (confirm('同步仍在进行中，可能已经卡住。\n是否强制终止并重新开始同步？')) {
+        runSync(false, true);
+      }
+      return;
+    }
+    runSync(false);
+  });
   $('todayBtn').addEventListener('click', openTodayModal);
   $('cheatsBtn').addEventListener('click', openCheatsModal);
   $('cheatsSync').addEventListener('click', runCheatsSync);

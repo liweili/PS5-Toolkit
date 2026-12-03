@@ -86,7 +86,8 @@ function gitPull() {
 async function fetchUpstreamDb() {
   try {
     const res = await fetch(UPSTREAM_DB_URL, {
-      headers: { 'User-Agent': 'PS5-Local-Hub/1.0' }
+      headers: { 'User-Agent': 'PS5-Local-Hub/1.0' },
+      signal: AbortSignal.timeout(20000)
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const text = await res.text();
@@ -115,7 +116,7 @@ async function fetchCustomRepoMeta(source) {
   const base = `https://api.github.com/repos/${source.fullName}`;
 
   async function getJson(url) {
-    const res = await fetch(url, { headers });
+    const res = await fetch(url, { headers, signal: AbortSignal.timeout(20000) });
     if (!res.ok) throw new Error(describeApiError(res.status));
     return res.json();
   }
@@ -237,7 +238,10 @@ async function translateText(text, email) {
       encodeURIComponent(chunk) +
       '&langpair=en%7Czh-CN' +
       (email ? '&de=' + encodeURIComponent(email) : '');
-    const res = await fetch(url, { headers: { 'User-Agent': 'PS5-Local-Hub/1.0' } });
+    const res = await fetch(url, {
+      headers: { 'User-Agent': 'PS5-Local-Hub/1.0' },
+      signal: AbortSignal.timeout(20000)
+    });
     if (!res.ok) throw new Error('翻译接口 HTTP ' + res.status);
     const data = await res.json();
     const translated = decodeEntities(data && data.responseData && data.responseData.translatedText ? data.responseData.translatedText : '').trim();
