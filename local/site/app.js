@@ -1761,6 +1761,7 @@ async function toggleFavoriteOf(fullName) {
     renderRepos();
     renderCategories();
     renderToday();
+    renderSourceList();
     toast(res.favorite ? `已重点收藏：${fullName}` : `已取消收藏：${fullName}`, 'success');
   } catch (err) {
     toast(err.message || '操作失败', 'error');
