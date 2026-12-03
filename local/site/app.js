@@ -1477,6 +1477,7 @@ function openTodayModal() {
 /* ---------- 设置 ---------- */
 function openSettings() {
   $('settingsDir').value = state.config.downloadDir || '';
+  if ($('settingsDataRoot')) $('settingsDataRoot').value = state.config.dataRoot || '文档\\PS5-Plugin-Hub';
   $('settingsKeepOld').checked = !state.config.deleteOldVersions;
   $('settingsAutoSync').checked = Boolean(state.config.autoSyncOnStart);
   showModal('settingsModal');
@@ -1840,6 +1841,16 @@ function bindEvents() {
     });
   });
   $('settingsBtn').addEventListener('click', openSettings);
+  if ($('settingsOpenData')) {
+    $('settingsOpenData').addEventListener('click', async () => {
+      try {
+        const r = await api('/api/open-folder', { method: 'POST', body: { target: 'data' } });
+        if (r && r.dir) toast('已打开数据目录', 'ok');
+      } catch (err) {
+        toast('打开失败：' + err.message, 'error');
+      }
+    });
+  }
   $('settingsOpenSources').addEventListener('click', () => {
     hideModal('settingsModal');
     openSourcesModal();

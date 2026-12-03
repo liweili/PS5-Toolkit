@@ -68,9 +68,14 @@ Copy-Needed (Join-Path $RepoRoot 'json\repos-database.json') (Join-Path $StageDi
 Copy-Needed (Join-Path $RepoRoot 'local\scripts')        (Join-Path $StageDir 'local\scripts')
 Copy-Needed (Join-Path $RepoRoot 'local\site')           (Join-Path $StageDir 'local\site')
 Copy-Needed (Join-Path $RepoRoot 'local\i18n')           (Join-Path $StageDir 'local\i18n')
-Copy-Needed (Join-Path $RepoRoot 'local\config.json')    (Join-Path $StageDir 'local\config.json')
 Copy-Needed (Join-Path $RepoRoot 'local\start.ps1')      (Join-Path $StageDir 'local\start.ps1')
 Copy-Needed (Join-Path $RepoRoot 'local\run-daily.ps1')  (Join-Path $StageDir 'local\run-daily.ps1')
+
+# 用户数据不随安装包分发（配置/收藏/来源/记录统一放在「文档\PS5-Plugin-Hub」）
+Remove-Item (Join-Path $StageDir 'local\config.json') -Force -ErrorAction SilentlyContinue
+Remove-Item (Join-Path $StageDir 'local\state')       -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item (Join-Path $StageDir 'local\downloads')   -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item (Join-Path $StageDir 'local\logs')        -Recurse -Force -ErrorAction SilentlyContinue
 
 # node.exe（运行时）
 Copy-Item $NodeExe (Join-Path $StageDir 'node.exe') -Force

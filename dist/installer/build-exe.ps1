@@ -65,9 +65,14 @@ Copy-Needed (Join-Path $RepoRoot 'json\repos-database.json') (Join-Path $StageDi
 Copy-Needed (Join-Path $RepoRoot 'local\scripts')        (Join-Path $StageDir 'local\scripts')
 Copy-Needed (Join-Path $RepoRoot 'local\site')           (Join-Path $StageDir 'local\site')
 Copy-Needed (Join-Path $RepoRoot 'local\i18n')           (Join-Path $StageDir 'local\i18n')
-Copy-Needed (Join-Path $RepoRoot 'local\config.json')    (Join-Path $StageDir 'local\config.json')
 Copy-Needed (Join-Path $RepoRoot 'local\start.ps1')      (Join-Path $StageDir 'local\start.ps1')
 Copy-Needed (Join-Path $RepoRoot 'local\run-daily.ps1')  (Join-Path $StageDir 'local\run-daily.ps1')
+
+# 用户数据不随安装包分发
+Remove-Item (Join-Path $StageDir 'local\config.json') -Force -ErrorAction SilentlyContinue
+Remove-Item (Join-Path $StageDir 'local\state')       -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item (Join-Path $StageDir 'local\downloads')   -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item (Join-Path $StageDir 'local\logs')        -Recurse -Force -ErrorAction SilentlyContinue
 
 # node.exe（运行时）
 Copy-Item $NodeExe (Join-Path $StageDir 'node.exe') -Force
@@ -143,4 +148,4 @@ Write-Host '  1. 将 PS5-Plugin-Hub.exe 发送给用户'
 Write-Host '  2. 用户双击运行，自动安装并启动'
 Write-Host '  3. 自动打开桌面程序窗口'
 Write-Host '  4. 卸载：运行安装目录下的 uninstall.ps1'
-Write-Host '  5. 用户数据保留在 %LOCALAPPDATA%\PS5-Plugin-Hub\local'
+Write-Host '  5. 用户数据保存在「文档\PS5-Plugin-Hub」，覆盖安装不丢失'

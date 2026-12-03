@@ -4,20 +4,27 @@
  */
 const http = require('http');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const LOCAL = path.join(ROOT, 'local');
 
+// 用户数据目录：与程序目录分离，覆盖安装 / 升级不会丢失配置、收藏、自定义来源与下载记录。
+// 默认固定在「文档\PS5-Plugin-Hub」，可用环境变量 PS5_HUB_DATA 指定其它位置。
+const DATA_ROOT = process.env.PS5_HUB_DATA
+  ? path.resolve(process.env.PS5_HUB_DATA)
+  : path.join(process.env.USERPROFILE || os.homedir(), 'Documents', 'PS5-Plugin-Hub');
+
 // 部分环境（公司代理 / 杀毒软件）会替换 HTTPS 证书，Node 默认不信任系统证书库。
 // 统一带上 --use-system-ca，避免下载 Release 附件时出现 fetch failed。
 const NODE_TLS_ARGS = ['--use-system-ca'];
 const SITE = path.join(LOCAL, 'site');
 const DATA_FILE = path.join(SITE, 'data', 'repos-database.json');
-const STATE_DIR = path.join(LOCAL, 'state');
+const STATE_DIR = path.join(DATA_ROOT, 'state');
 const LOG_DIR = path.join(LOCAL, 'logs');
-const CONFIG_PATH = path.join(LOCAL, 'config.json');
+const CONFIG_PATH = path.join(DATA_ROOT, 'config.json');
 const DAILY_PATH = path.join(STATE_DIR, 'daily-updates.json');
 const SYNC_PATH = path.join(STATE_DIR, 'latest-sync.json');
 const DOWNLOADS_PATH = path.join(STATE_DIR, 'downloads.json');
@@ -26,7 +33,7 @@ const SYNC_SCRIPT = path.join(__dirname, 'sync.js');
 const DEFAULT_CONFIG = {
   port: 8123,
   host: '127.0.0.1',
-  downloadDir: path.join(LOCAL, 'downloads'),
+  downloadDir: path.join(DATA_ROOT, 'downloads'),
   deleteOldVersions: true,
   autoSyncOnStart: true,
   syncIfOlderThanHours: 6,
@@ -34,6 +41,37 @@ const DEFAULT_CONFIG = {
   translateEmail: '',
   customSources: []
 };
+
+// 从旧版（程序目录下 local/）迁移用户数据到独立数据目录，只迁移一次、不覆盖已有数据
+function migrateLegacyData() {
+  try {
+    ensureDir(DATA_ROOT);
+    const legacyConfig = path.join(LOCAL, 'config.json');
+    if (!fs.existsSync(CONFIG_PATH) && fs.existsSync(legacyConfig)) {
+      fs.copyFileSync(legacyConfig, CONFIG_PATH);
+    }
+    const legacyState = path.join(LOCAL, 'state');
+    if (fs.existsSync(legacyState)) {
+      ensureDir(STATE_DIR);
+      for (const name of [
+        'daily-updates.json', 'latest-sync.json', 'downloads.json',
+        'download-history.json', 'cheats-history.json', 'cheats-title-zh.json'
+      ]) {
+        const src = path.join(legacyState, name);
+        const dst = path.join(STATE_DIR, name);
+        if (fs.existsSync(src) && !fs.existsSync(dst)) {
+          try { fs.copyFileSync(src, dst); } catch {}
+        }
+      }
+    }
+    // 旧配置里的相对下载目录，改为数据目录下的固定 downloads 子目录
+    const cfg = readJson(CONFIG_PATH, null);
+    if (cfg && (!cfg.downloadDir || !path.isAbsolute(cfg.downloadDir))) {
+      cfg.downloadDir = path.join(DATA_ROOT, 'downloads');
+      writeJson(CONFIG_PATH, cfg);
+    }
+  } catch {}
+}
 
 function ensureDir(dir) {
   fs.mkdirSync(dir, { recursive: true });
@@ -50,6 +88,52 @@ function readJson(file, fallback) {
 function writeJson(file, data, pretty = true) {
   ensureDir(path.dirname(file));
   fs.writeFileSync(file, JSON.stringify(data, null, pretty ? 2 : 0), 'utf8');
+}
+
+// 同一仓库可能被上游归入多个分类，列表只保留一条（按 fullName 去重）
+function dedupeRepos(repos) {
+  if (!Array.isArray(repos)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const repo of repos) {
+    if (!repo) continue;
+    const key = String(repo.fullName || repo.key || '').toLowerCase();
+    if (!key) { out.push(repo); continue; }
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(repo);
+  }
+  return out;
+}
+
+// 今日更新条目去重（同一仓库在新增/更新里只出现一次）
+function dedupeItems(items) {
+  if (!Array.isArray(items)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of items) {
+    if (!item) continue;
+    const key = String(item.fullName || item.key || '').toLowerCase();
+    if (!key) { out.push(item); continue; }
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(item);
+  }
+  return out;
+}
+
+// 按去重后的仓库重算分类数量，避免分类计数与实际列表不一致
+function withDedupedCounts(categories, repos) {
+  const counts = new Map();
+  for (const repo of repos) {
+    const id = repo.categoryId;
+    if (!id) continue;
+    counts.set(id, (counts.get(id) || 0) + 1);
+  }
+  return (Array.isArray(categories) ? categories : []).map((cat) => ({
+    ...cat,
+    repoCount: counts.get(cat.id) || 0
+  }));
 }
 
 function loadConfig() {
@@ -1852,14 +1936,20 @@ async function handleApi(req, res, pathname, searchParams) {
     const today = todayLocal();
     const day = daily.days && daily.days[today] ? daily.days[today] : null;
     const downloads = readJson(DOWNLOADS_PATH, {});
+    const repos = dedupeRepos(db ? db.repos : []);
+    const categories = withDedupedCounts(db ? db.categories : [], repos);
+    if (day) {
+      day.added = dedupeItems(day.added);
+      day.updated = dedupeItems(day.updated);
+    }
     return sendJson(res, 200, {
       ok: Boolean(db && db.repos),
       needsSync: !db || !Array.isArray(db.repos),
       todayDate: today,
       generatedAt: db ? db.generatedAt : null,
       sourceExportedAt: db ? db.sourceExportedAt : null,
-      categories: db ? db.categories : [],
-      repos: db ? db.repos : [],
+      categories: categories,
+      repos: repos,
       today: day,
       sync: {
         ...sync,
@@ -1918,7 +2008,7 @@ async function handleApi(req, res, pathname, searchParams) {
   }
 
   if (pathname === '/api/config' && method === 'GET') {
-    return sendJson(res, 200, loadConfig());
+    return sendJson(res, 200, { ...loadConfig(), dataRoot: DATA_ROOT });
   }
 
   if (pathname === '/api/config' && method === 'PUT') {
@@ -2035,6 +2125,8 @@ async function handleApi(req, res, pathname, searchParams) {
   if (pathname === '/api/open-folder' && method === 'POST') {
     const body = await readBody(req);
     let dir = body.dir ? String(body.dir) : loadConfig().downloadDir;
+    if (body.target === 'data') dir = DATA_ROOT;
+    if (body.target === 'downloads') dir = loadConfig().downloadDir;
     if (!path.isAbsolute(dir)) dir = path.resolve(LOCAL, dir);
     try {
       ensureDir(dir);
@@ -2192,8 +2284,10 @@ try {
 if (!process.execArgv.includes('--use-system-ca') && !process.env.NODE_EXTRA_CA_CERTS) {
   console.log('[服务端] 提示：如果下载附件出现 fetch failed / 证书错误，请通过 local\\start.ps1 启动（会自动带上 --use-system-ca）。');
 }
+migrateLegacyData();
 server.listen(Number(cfg.port) || 8123, cfg.host || '127.0.0.1', () => {
   console.log(`[服务端] PS5 插件更新中心已启动：http://${cfg.host || '127.0.0.1'}:${cfg.port || 8123}/`);
+  console.log(`[服务端] 数据目录：${DATA_ROOT}`);
   console.log(`[服务端] 下载目录：${cfg.downloadDir}`);
   console.log(`[服务端] 按 Ctrl+C 停止服务`);
   maybeAutoSync();
