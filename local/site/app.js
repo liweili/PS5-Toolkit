@@ -2072,13 +2072,16 @@ async function init() {
   }
 
   const forceToday = new URLSearchParams(location.search).get('today') === '1';
+  const panel = new URLSearchParams(location.search).get('panel');
+  if (panel === 'sources') setTimeout(openSourcesModal, 300);
   const overviewOk = Boolean(state.overview && state.overview.ok);
   const syncInfo = (state.overview && state.overview.sync) || {};
   const today = state.todayDate || todayLocal();
   const lastAutoSync = localStorage.getItem('ps5_auto_sync_date');
   const syncConfig = state.config || {};
   const autoSyncDue = syncConfig.autoSyncOnStart && lastAutoSync !== today;
-  const willSync = Boolean(syncInfo.running) || autoSyncDue || !overviewOk;
+  const noSync = new URLSearchParams(location.search).get('nosync') === '1';
+  const willSync = !noSync && (Boolean(syncInfo.running) || autoSyncDue || !overviewOk);
 
   // 准备后台同步时，先不弹今日更新，等同步完成后统一弹出新增插件通知
   if (!willSync && overviewOk) maybeShowToday(forceToday);

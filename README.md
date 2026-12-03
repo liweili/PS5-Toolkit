@@ -1,197 +1,130 @@
-# PS5-Toolkit
+# PS5 插件更新中心
 
-![Release](https://img.shields.io/github/v/release/liweili/PS5-Toolkit?label=release)
-![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-blue)
-![Node](https://img.shields.io/badge/node-18%2B-green)
+一款面向 PS5 折腾玩家的 **Windows 桌面软件**：把插件浏览、每日更新、按需下载、自定义来源、重点收藏和金手指同步收在一个独立窗口里。
 
-> **⚠️ 项目来源声明 / Attribution**
->
-> 本项目 **基于 [nexgen999/PS5-Repository-List](https://github.com/nexgen999/PS5-Repository-List) 改造开发**。
->
-> 原作者：[@nexgen999](https://github.com/nexgen999)。原始仓库未附带 LICENSE 文件，本项目在其基础上进行中文本地化与功能扩展，授权条件沿用上游仓库；如需商用请先向上游作者确认授权。
->
-> 中文说明见 [README-zh.md](./README-zh.md)。
+不再需要打开浏览器、不需要配置运行环境，安装后双击即用。
 
----
+<img src="docs/screenshots/desktop-window.png" width="980" alt="PS5 插件更新中心主界面">
 
-## 🇨🇳 项目简介
+## 为什么用它
 
-PS5-Toolkit 是一个**完全本地运行**的 PS5 资源管理工具，现为**原生 Windows 桌面软件**。安装后双击「PS5 插件更新中心」打开独立窗口，把「插件仓库浏览 / 每日更新 / 按需下载 / 金手指同步 / 游戏资源入口」全部收在一个界面里。
+- **桌面软件形态**：独立窗口，无地址栏、无标签页，关掉窗口就退出，不占用浏览器
+- **开箱即用**：安装包内置 Node.js 运行时与全部依赖，无需自己装环境
+- **数据本地**：插件清单、下载记录、收藏、自定义来源都保存在你自己电脑上，不上传任何数据
+- **更新更清楚**：每天自动同步上游，只告诉你「新增了什么、更新了什么」，不用自己盯着 GitHub
 
-不依赖任何第三方服务、不需要登录账号、不上传任何数据；所有状态与下载记录都保存在本地 `local/state/`，删掉目录即彻底清除。
+## 功能
 
-### 🖥️ 桌面软件
+### 插件仓库中心
 
-本项目已改为**原生 Windows 桌面程序**（WinForms），安装后双击「PS5 插件更新中心」即可打开独立窗口，不再依赖浏览器。
+- 收录 450+ PS5 生态仓库：模拟器、HEN 加载器、实用工具、开发调试、音视频、Linux 等 29 个分类
+- 分类侧栏带数量统计，支持关键词搜索与「最近更新 / Star / 名称」排序
+- 每个插件显示中文介绍、版本号、Star、更新时间、附件的体积与数量
 
-内置 Node.js 运行时与本地数据处理服务，安装无需额外配置，也不需要管理员权限。所有数据（下载记录、收藏、自定义来源、配置）都保存在安装目录下，卸载即清除。
+### 今日更新
 
-### 下载安装
+- 每天自动检查上游变化，启动时弹出「今日更新」窗口
+- 分「全部 / 新增 / 更新 / 重点收藏」四个页签，可直接勾选下载
+- 「重点收藏」页签会列出收藏仓库的**最新版本**，一眼看到有没有新东西
 
-前往 **[Releases](https://github.com/liweili/PS5-Toolkit/releases/latest)** 下载：
+### 自定义来源
+
+- 在「来源管理」里粘贴任意 GitHub 仓库地址（或 `owner/repo`）
+- 自动解析仓库信息、推荐分类、抓取介绍并**翻译成中文**，可手动修改后保存
+- 保存后立即刷新并自动同步，新来源直接出现在列表与分类中
+- 重复添加会自动识别并提醒
+
+### 重点收藏
+
+- 插件卡片与来源列表都能一键点亮星标
+- 收藏项在左侧分类中**固定置顶**，并聚合出现在今日更新里
+
+### 下载
+
+- 按需勾选下载，只取需要的附件，不做全量拉取
+- 支持断点续传、下载前清理同名旧版本
+- 完整下载记录，可随时打开文件或所在目录
+
+### 金手指
+
+- 一键同步 HEN Cheats Collection，按游戏名建立索引
+- 保留版本历史，提供中文对照
+
+## 界面预览
+
+**来源管理**：粘贴仓库地址 → 自动解析分类与中文介绍 → 保存即生效
+
+<img src="docs/screenshots/desktop-sources.png" width="900" alt="来源管理">
+
+**主界面**：左侧分类、中间卡片网格、顶部搜索与筛选
+
+<img src="docs/screenshots/desktop-main.png" width="900" alt="插件列表">
+
+## 下载安装
+
+前往 [Releases](https://github.com/liweili/PS5-Toolkit/releases/latest) 下载：
 
 | 文件 | 大小 | 说明 |
 |---|---|---|
-| `PS5-Plugin-Hub-Setup.exe` | 34 MB | **安装版**，带桌面快捷方式，推荐普通用户 |
-| `PS5-Plugin-Hub.exe` | 34 MB | **便携版**，免安装，双击即用 |
+| `PS5-Plugin-Hub-Setup.exe` | 34 MB | **安装版**（推荐），自动创建桌面与开始菜单快捷方式 |
+| `PS5-Plugin-Hub.exe` | 34 MB | **便携版**，双击即用，无需安装 |
 | `PS5-Plugin-Hub.zip` | 34 MB | **绿色版**，解压后运行 `start.bat` |
 
-> 系统要求：Windows 10 / 11（64 位）。内置 Node.js 运行时，无需另行安装。
+**系统要求**：Windows 10 / 11（64 位）。已内置运行环境，无需另外安装 Node.js 或浏览器组件。
 
-### 界面预览
+### 安装步骤
 
-**① 今日插件更新** — 只列出当天新增与版本变化的插件，显示版本号对比与文件大小，可直接勾选下载
+1. 双击 `PS5-Plugin-Hub-Setup.exe`
+2. 选择安装目录，点击「安装」
+3. 安装完成后自动打开「PS5 插件更新中心」，后续从桌面快捷方式启动即可
+4. 卸载：开始菜单 →「卸载 PS5 插件更新中心」
 
-<img src="docs/screenshots/01-today-updates.jpg" width="1100" alt="今日插件更新">
+静默安装（适合脚本批量部署）：
 
-**② 首页效果** — 分类侧栏 + 统计卡片 + 插件卡片网格，支持关键词搜索与多字段排序
-
-<img src="docs/screenshots/02-home.jpg" width="1100" alt="首页效果">
-
-**③ 金手指更新及记录显示** — 数据来源 [TeeKay87/HEN-Cheats-Collection](https://github.com/TeeKay87/HEN-Cheats-Collection)，含 Git 提交记录、版本历史与中文对照
-
-<img src="docs/screenshots/03-cheats.jpg" width="1100" alt="金手指更新及记录">
-
-**④ 设置** — 自定义下载路径；金手指通过 Git 拉取到本地，下载文件同样保存到本地并按规则命名
-
-<img src="docs/screenshots/05-settings.jpg" width="1100" alt="设置">
-
-### 具体功能
-
-**1. 插件仓库中心（核心）**
-
-- 汇总 PS5 生态主流 GitHub 仓库（homebrew、模拟器、开发工具、实用程序），按类别分组着色展示
-- 每个插件显示：名称、作者、简介、Star 数、最新版本、更新时间、下载入口
-- 支持**分类筛选 + 关键词搜索 + 多字段排序**
-- 插件简介与分类做了**全量中文翻译**（原版为法语界面），字段级对照翻译，未翻译项自动回退原文
-
-**2. 每日更新与变更识别**
-
-- 每日 **09:00** 自动同步上游（`local/run-daily.ps1` 计划任务），也可在界面手动点「同步」
-- 同步时逐个比对仓库元数据，识别**新增插件**与**版本更新**，写入快照
-- 首次打开页面自动弹出「**今日更新**」弹窗，只列出当天有变动的条目，一眼看到新增了什么
-- 同步过程有实时日志输出，失败自动重试，失败不会破坏已有数据
-
-**3. 按需下载**
-
-- 不是一股脑全量下载，而是**按条目勾选**，只取你需要的文件
-- 支持一个插件多文件（主程序 + 依赖 + 配置）
-- **断点续传**（HTTP Range），大文件中断可恢复
-- 下载前自动清理旧版本文件，避免目录堆积
-- 记录**下载历史**，可回溯曾经下过什么、下到哪个版本
-- 支持一键在资源管理器中**打开下载目录 / 打开指定文件**
-
-**4. 金手指（[HEN Cheats Collection](https://github.com/TeeKay87/HEN-Cheats-Collection)）**
-
-- 通过 Git 将 [TeeKay87/HEN-Cheats-Collection](https://github.com/TeeKay87/HEN-Cheats-Collection) 拉取到本地，按游戏名建立索引
-- 保留**版本历史**，可查看某游戏金手指的历次更新
-- 提供金手指文件的**中文翻译**能力（调用翻译接口生成对照）
-- 一键打开金手指所在目录，方便拷贝到 U 盘
-
-**5. PS4 / PS5 游戏资源入口**
-
-- 顶栏「游戏资源」按钮直接在新标签页打开 [PS5 游戏列表](https://2468c.com/ps5game)，按需自行浏览
-- 不抓取、不缓存、不同步该站任何数据（该站有防盗链，抓取并不可靠）
-
-**6. 工程与打包**
-
-- 桌面界面：C# WinForms 宿主 + WebView2 内核，独立窗口、无地址栏、无需外部浏览器
-- 数据后端：纯 Node.js 实现，**零第三方依赖**（无需 npm install），由桌面程序自动拉起
-- 安装包：C# 自解压安装器，支持 `/silent` 静默安装与自定义目录，自动创建快捷方式
-- 卸载时自动停止后台进程并清理安装目录
-
-### 与原版的差异一览
-
-| 维度 | 原版 nexgen999/PS5-Repository-List | 本项目 PS5-Toolkit |
-|---|---|---|
-| 界面语言 | 法语 | 全中文（字段级翻译） |
-| 部署形态 | 静态页 + 定时脚本 | Windows 桌面程序 + 内置本地数据服务 |
-| 下载方式 | 跳转链接 | 页内勾选、断点续传、旧版清理、下载历史 |
-| 更新提醒 | 无 | 今日更新弹窗 + 新增/更新识别 |
-| 金手指 | 无 | HEN Cheats 同步 + 版本历史 + 翻译 |
-| 游戏资源 | 无 | 一键打开 2468c.com 资源站 |
-| 安装分发 | 源码使用 | 桌面安装包（静默安装）+ 便携版 |
-
----
-
-## 🇬🇧 Attribution
-
-This project is **based on and modified from [nexgen999/PS5-Repository-List](https://github.com/nexgen999/PS5-Repository-List)** by [@nexgen999](https://github.com/nexgen999). All credit for the original architecture and design goes to the original author.
-
-**What this project changes:** full Chinese localization (the original UI is French), a local Node.js server with a browser-based console, selective resume-capable downloads with download history, daily update detection with a "today's changes" popup, HEN Cheats Collection sync with version history, and a one-click shortcut to the 2468c.com PS4/PS5 game resource site.
-
----
-
-## 原始项目说明（Français · 原文保留）
-
-**PS5 Repository List** — Bienvenue sur le dépôt **PS5 Repository List**, une plateforme centralisée et automatisée conçue pour suivre, organiser et présenter les dépôts GitHub essentiels de l'écosystème PS5 (homebrews, émulateurs, outils de développement et utilitaires).
-
----
-
-## 🌟 Vue d'ensemble du projet
-
-Le projet s'articule autour de plusieurs composants clés :
-1. **La configuration des sources (`repos-config.json`)** : La liste brute de vos dépôts classés par catégories et couleurs.
-2. **Le script de mise à jour (`update-db.js`)** : Un script automatisé (exécuté localement ou via GitHub Actions) qui interroge l'API GitHub pour récupérer les dernières métadonnées de chaque dépôt (étoiles, dernière version, description, etc.).
-3. **La base de données générée (`repos-database.json`)** : Le fichier final enrichi et prêt à être consommé par l'interface.
-4. **L'interface Web (`index.html`)** : Le tableau de bord visuel permettant aux utilisateurs de naviguer, trier et rechercher parmi tous les outils répertoriés.
-5. **Le gestionnaire de configuration graphique (`tools/config_manager.py`)** : Une application de bureau pour administrer facilement le fichier de configuration sans manipuler directement le JSON.
-
----
-
-## 📂 Structure du dépôt
-
-```text
-├── .github/
-│   └── workflows/
-│       └── update-db.yml      # Workflow GitHub Actions (mise à jour automatique toutes les heures)
-├── json/
-│   ├── repos-config.json      # Fichier source contenant la liste des URLs et des catégories
-│   └── repos-database.json    # Base de données finale générée et mise à jour automatiquement
-├── scripts/
-│   └── update-db.js           # Script Node.js de récupération des données GitHub
-├── tools/
-│   └── config_manager.py      # Application graphique Python (Tkinter) pour gérer la config
-├── index.html                 # Interface utilisateur web principale
-└── README.md                  # Documentation du projet
+```powershell
+PS5-Plugin-Hub-Setup.exe /silent /dir="D:\PS5-Plugin-Hub"
 ```
 
----
+## 使用说明
 
-## 💻 Description des composants
+| 想做什么 | 怎么做 |
+|---|---|
+| 找插件 | 左侧选分类，或顶部搜索框输入名称 / 作者 / 关键词 |
+| 看有没有更新 | 点顶部「今日更新」，切到「重点收藏」页签 |
+| 添加自己的来源 | 点「来源管理」→ 粘贴仓库地址 → 解析 → 确认分类和介绍 → 保存 |
+| 收藏常用插件 | 卡片右上角点星标，或在来源列表点星标 |
+| 下载 | 勾选插件 → 点「下载选中」；单插件可在卡片内查看附件 |
+| 换下载目录 | 点「设置」→ 选择目录 → 保存 |
 
-### 1. L'interface HTML (`index.html`)
-L'interface web sert de vitrine au projet. Elle charge dynamiquement le fichier `repos-database.json` pour afficher :
-* Une barre de recherche en temps réel pour filtrer les projets.
-* Un affichage par cartes (cards) regroupées par catégories visuelles.
-* Des badges pour les étoiles GitHub, les versions, et les liens directs vers les dépôts.
-* Un design moderne et responsive (adapté mobile et bureau).
+同步按钮在同步过程中也可以点击：如果长时间没有响应，确认后会强制重新开始同步。
 
-### 2. Les fichiers JSON (`json/`)
-* **`repos-config.json`** : C'est le fichier source que vous éditez. Il définit les **catégories** (avec leur identifiant, nom et couleur d'affichage) et la liste des **dépôts** (URL GitHub et catégorie associée).
-* **`repos-database.json`** : Généré automatiquement, il contient les informations enrichies (statistiques, derniers commits, releases) prêtes à être affichées par le site web.
+## 技术说明
 
-### 3. Les scripts et workflows
-* **`scripts/update-db.js`** : Script Node.js qui lit le fichier de configuration, interroge l'API GitHub (avec gestion des tokens si nécessaire pour éviter les limites de taux) et met à jour la base de données.
-* **GitHub Actions (`update-db.yml`)** : Un automatisme configuré pour lancer le script de mise à jour **toutes les heures** de manière autonome. Si des données changent, un commit est automatiquement effectué sur le dépôt.
+- 界面：C# WinForms 窗口 + WebView2 内核渲染，独立窗口、无地址栏
+- 数据服务：本地 Node.js 服务（零第三方依赖），由桌面程序自动启动，窗口关闭即退出
+- 窗口尺寸、位置、最大化状态会被记住，下次打开保持一致
+- 数据目录：`%LOCALAPPDATA%\PS5-Plugin-Hub`（卸载时可选择一并清除）
 
----
+## 从源码构建
 
-## 🛠️ Utilisation de l'outil de gestion (`tools/config_manager.py`)
+```powershell
+# 1. 编译桌面宿主（需要 .NET Framework 4.8 自带的 csc.exe）
+powershell -ExecutionPolicy Bypass -File desktop/build.ps1
 
-Pour vous faciliter la vie et éviter les erreurs de syntaxe dans le fichier JSON, une application de bureau a été placée dans le dossier `tools/`.
-
-### Prérequis
-* Python 3 installé sur votre machine.
-
-### Lancement de l'outil
-Depuis la racine du projet, lancez la commande suivante :
-
-```bash
-python tools/config_manager.py
+# 2. 构建安装包 / 便携版 / 绿色版
+powershell -ExecutionPolicy Bypass -File dist/installer/build-setup.ps1
+powershell -ExecutionPolicy Bypass -File dist/installer/build-exe.ps1
+powershell -ExecutionPolicy Bypass -File dist/installer/build-installer.ps1
 ```
 
-### Fonctionnalités de l'outil :
-* **Onglet Catégories** : Ajoutez, modifiez ou supprimez des catégories et personnalisez leur code couleur hexadécimal à l'aide d'un sélecteur visuel.
-* **Onglet Dépôts** : Ajoutez de nouveaux liens GitHub, associez-les aux catégories existantes via un menu déroulant, modifiez ou supprimez des entrées en un clic.
-* **Sauvegarde centralisée** : Un bouton global permet d'écrire instantanément les modifications dans `json/repos-config.json`.
+产物位于 `dist/release/`。
+
+## 数据与隐私
+
+- 所有数据仅保存在本机，不上传、不收集
+- 网络请求只用于：获取 GitHub 仓库信息、下载你勾选的附件、翻译仓库介绍
+- 删除安装目录或运行卸载程序即可清除全部本地数据
+
+## 免责声明
+
+本工具仅提供开源仓库的索引、更新检测与下载入口，所有文件版权归原作者所有。请遵守相关软件许可与当地法律法规，自行承担使用风险。
