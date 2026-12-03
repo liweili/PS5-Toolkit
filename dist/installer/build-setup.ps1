@@ -5,7 +5,7 @@
 .DESCRIPTION
   使用 C# WinForms 安装器 + ZIP 自解压方式。EXE 内含 node.exe + 应用文件，
   运行后弹出安装向导：选择安装目录、勾选快捷方式，解压并创建快捷方式，
-  最后自动启动本地服务并打开浏览器 http://127.0.0.1:8123。
+  最后自动启动桌面程序（内置 WebView2 界面）。
   无需安装 Node.js，无需管理员权限。
 #>
 $ErrorActionPreference = 'Stop'
@@ -75,12 +75,15 @@ Copy-Needed (Join-Path $RepoRoot 'local\run-daily.ps1')  (Join-Path $StageDir 'l
 # node.exe（运行时）
 Copy-Item $NodeExe (Join-Path $StageDir 'node.exe') -Force
 
-# 桌面程序（原生 WinForms 主界面）
+# 桌面程序（原生窗口 + 内嵌 WebView2 界面）
 $DesktopExe = Join-Path $RepoRoot 'desktop\PS5HubDesktop.exe'
 if (Test-Path $DesktopExe) {
   Copy-Item $DesktopExe (Join-Path $StageDir 'PS5HubDesktop.exe') -Force
+  Get-ChildItem (Join-Path $RepoRoot 'desktop') -Filter '*.dll' | ForEach-Object {
+    Copy-Item $_.FullName (Join-Path $StageDir $_.Name) -Force
+  }
 } else {
-  throw "未找到桌面程序: $DesktopExe，请先构建 desktop/PS5HubDesktop.exe"
+  throw "未找到桌面程序: $DesktopExe，请先运行 desktop/build.ps1"
 }
 
 # uninstall.ps1
@@ -140,5 +143,5 @@ Write-Host ''
 Write-Host '使用说明:' -ForegroundColor Cyan
 Write-Host '  1. 将 PS5-Plugin-Hub-Setup.exe 发送给用户'
 Write-Host '  2. 用户双击运行，选择安装目录并点击"安装"'
-Write-Host '  3. 安装完成后自动启动，浏览器打开 http://127.0.0.1:8123'
+Write-Host '  3. 安装完成后自动启动桌面程序'
 Write-Host '  4. 卸载：开始菜单 -> 卸载 PS5 插件更新中心'

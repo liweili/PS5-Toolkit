@@ -72,12 +72,15 @@ Copy-Needed (Join-Path $RepoRoot 'local\run-daily.ps1')  (Join-Path $StageDir 'l
 # node.exe（运行时）
 Copy-Item $NodeExe (Join-Path $StageDir 'node.exe') -Force
 
-# 桌面程序（原生 WinForms 主界面）
+# 桌面程序（原生窗口 + 内嵌 WebView2 界面）
 $DesktopExe = Join-Path $RepoRoot 'desktop\PS5HubDesktop.exe'
 if (Test-Path $DesktopExe) {
   Copy-Item $DesktopExe (Join-Path $StageDir 'PS5HubDesktop.exe') -Force
+  Get-ChildItem (Join-Path $RepoRoot 'desktop') -Filter '*.dll' | ForEach-Object {
+    Copy-Item $_.FullName (Join-Path $StageDir $_.Name) -Force
+  }
 } else {
-  throw "未找到桌面程序: $DesktopExe，请先构建 desktop/PS5HubDesktop.exe"
+  throw "未找到桌面程序: $DesktopExe，请先运行 desktop/build.ps1"
 }
 
 # uninstall.ps1
@@ -134,6 +137,6 @@ Write-Host ''
 Write-Host '使用说明:' -ForegroundColor Cyan
 Write-Host '  1. 将 PS5-Plugin-Hub.exe 发送给用户'
 Write-Host '  2. 用户双击运行，自动安装并启动'
-Write-Host '  3. 浏览器自动打开 http://127.0.0.1:8123'
+Write-Host '  3. 自动打开桌面程序窗口'
 Write-Host '  4. 卸载：运行安装目录下的 uninstall.ps1'
 Write-Host '  5. 用户数据保留在 %LOCALAPPDATA%\PS5-Plugin-Hub\local'

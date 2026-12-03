@@ -56,10 +56,13 @@ Copy-Needed (Join-Path $RepoRoot 'local\config.json')    (Join-Path $AppDir 'loc
 Copy-Needed (Join-Path $RepoRoot 'local\start.ps1')      (Join-Path $AppDir 'local\start.ps1')
 Copy-Needed (Join-Path $RepoRoot 'local\run-daily.ps1')  (Join-Path $AppDir 'local\run-daily.ps1')
 
-# 2.5 桌面程序（原生 WinForms 主界面）
+# 2.5 桌面程序（原生窗口 + 内嵌 WebView2 界面）
 $DesktopExe = Join-Path $RepoRoot 'desktop\PS5HubDesktop.exe'
 if (Test-Path $DesktopExe) {
   Copy-Item $DesktopExe (Join-Path $AppDir 'PS5HubDesktop.exe') -Force
+  Get-ChildItem (Join-Path $RepoRoot 'desktop') -Filter '*.dll' | ForEach-Object {
+    Copy-Item $_.FullName (Join-Path $AppDir $_.Name) -Force
+  }
 } else {
   Write-Warning "未找到桌面程序: $DesktopExe，脚本版将退回浏览器方式"
 }
