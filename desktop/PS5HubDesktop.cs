@@ -103,6 +103,8 @@ namespace PS5Hub
             Load += async (s, e) =>
             {
                 Program.Dbg("load", "begin");
+                RestoreWindow();
+                Program.Dbg("load", "bounds=" + Bounds + " state=" + WindowState);
                 try
                 {
                     string dataDir = Path.Combine(
@@ -146,6 +148,65 @@ namespace PS5Hub
         {
             splash.Visible = true;
             splash.Text = "页面加载失败：" + status + "\r\n请关闭窗口后重新打开。";
+        }
+
+        private static string StateFile
+        {
+            get
+            {
+                return Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "PS5-Plugin-Hub", "window.txt");
+            }
+        }
+
+        /// <summary>恢复上次的窗口位置与大小</summary>
+        private void RestoreWindow()
+        {
+            try
+            {
+                if (!File.Exists(StateFile)) return;
+                string[] p = File.ReadAllText(StateFile).Split(',');
+                if (p.Length < 5) return;
+                int x, y, w, h;
+                if (!int.TryParse(p[0], out x) || !int.TryParse(p[1], out y) ||
+                    !int.TryParse(p[2], out w) || !int.TryParse(p[3], out h)) return;
+
+                var rect = new Rectangle(x, y, w, h);
+                bool onScreen = false;
+                foreach (var s in Screen.AllScreens)
+                {
+                    if (s.WorkingArea.IntersectsWith(rect)) { onScreen = true; break; }
+                }
+                if (!onScreen) return;
+                if (w < MinimumSize.Width || h < MinimumSize.Height) return;
+
+                StartPosition = FormStartPosition.Manual;
+                Bounds = rect;
+                if (p[4].Trim() == "1") WindowState = FormWindowState.Maximized;
+            }
+            catch { }
+        }
+
+        /// <summary>关闭时记录当前窗口位置、大小与最大化状态</summary>
+        private void SaveWindow()
+        {
+            try
+            {
+                Rectangle b = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+                Directory.CreateDirectory(Path.GetDirectoryName(StateFile));
+                File.WriteAllText(StateFile, string.Join(",", new[] {
+                    b.X.ToString(), b.Y.ToString(), b.Width.ToString(), b.Height.ToString(),
+                    WindowState == FormWindowState.Maximized ? "1" : "0"
+                }));
+            }
+            catch { }
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            SaveWindow();
+            base.OnFormClosing(e);
         }
 
         protected override void OnFormClosed(FormClosedEventArgs e)
