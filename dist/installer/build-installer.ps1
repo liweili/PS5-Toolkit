@@ -67,6 +67,10 @@ if (Test-Path $DesktopExe) {
   Write-Warning "未找到桌面程序: $DesktopExe，脚本版将退回浏览器方式"
 }
 
+# 2.5.1 应用图标（多尺寸，供窗口与快捷方式使用）
+$IconSrc = Join-Path $ScriptDir 'app.ico'
+if (Test-Path $IconSrc) { Copy-Item $IconSrc (Join-Path $AppDir 'app.ico') -Force }
+
 # 2.6 内置 Node.js 运行时（桌面程序依赖它拉起本地服务）
 $NodeExe = 'C:\Program Files\nodejs\node.exe'
 if (Test-Path $NodeExe) {

@@ -299,10 +299,12 @@ namespace Ps5PluginHub
         {
             try
             {
+                string iconPath = Path.Combine(installDir, "app.ico");
+                // 安装包已带完整多尺寸 app.ico 时直接使用，避免被 32x32 单帧覆盖
+                if (File.Exists(iconPath) && new FileInfo(iconPath).Length > 5000) return;
                 Icon icon = Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location);
                 if (icon != null)
                 {
-                    string iconPath = Path.Combine(installDir, "app.ico");
                     using (FileStream fs = new FileStream(iconPath, FileMode.Create))
                     {
                         icon.Save(fs);
@@ -343,15 +345,82 @@ namespace Ps5PluginHub
             catch { }
         }
 
+        /// <summary>解压单个文件；被占用时停止进程、改名腾位并重试</summary>
+        private static void ExtractEntry(ZipArchiveEntry entry, string destPath, string installDir)
+        {
+            try { entry.ExtractToFile(destPath, true); return; }
+            catch (IOException) { }
+
+            StopInstalledProcesses(installDir);
+
+            for (int i = 0; i < 6; i++)
+            {
+                try { entry.ExtractToFile(destPath, true); return; }
+                catch (IOException)
+                {
+                    try
+                    {
+                        if (File.Exists(destPath))
+                        {
+                            string oldPath = destPath + ".old";
+                            if (File.Exists(oldPath)) File.Delete(oldPath);
+                            File.Move(destPath, oldPath);
+                        }
+                    }
+                    catch { }
+                    System.Threading.Thread.Sleep(700);
+                }
+            }
+            entry.ExtractToFile(destPath, true);
+        }
+
+        /// <summary>停止安装目录下正在运行的桌面程序与 node 服务</summary>
+        private static void StopInstalledProcesses(string installDir)
+        {
+            try
+            {
+                foreach (Process p in Process.GetProcessesByName("PS5HubDesktop"))
+                {
+                    try { p.Kill(); } catch { }
+                }
+            }
+            catch { }
+
+            try
+            {
+                using (var searcher = new System.Management.ManagementObjectSearcher(
+                    "SELECT ProcessId,CommandLine FROM Win32_Process WHERE Name='node.exe'"))
+                {
+                    foreach (System.Management.ManagementObject mo in searcher.Get())
+                    {
+                        string cmd = Convert.ToString(mo["CommandLine"]);
+                        if (string.IsNullOrEmpty(cmd)) continue;
+                        if (cmd.IndexOf(installDir, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            cmd.IndexOf("local\\scripts\\server.js", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            cmd.IndexOf("local/scripts/server.js", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            try { Process.GetProcessById(Convert.ToInt32(mo["ProcessId"])).Kill(); } catch { }
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            System.Threading.Thread.Sleep(1200);
+        }
+
         public static void Install(string installDir, bool createDesktop, bool createStartMenu, Action<string> status)
         {
             status("Preparing install files...");
-
             byte[] zipBytes = GetEmbeddedZip();
             if (zipBytes == null) throw new Exception("Installer data missing.");
 
             status("Extracting files...");
             Directory.CreateDirectory(installDir);
+
+            // 先停止旧版本进程，避免 node.exe / 桌面程序被占用导致覆盖失败
+            status("Stopping running app...");
+            StopInstalledProcesses(installDir);
 
             string tempZip = Path.Combine(Path.GetTempPath(),
                 "ps5-hub-setup-" + Guid.NewGuid().ToString("N") + ".zip");
@@ -380,7 +449,7 @@ namespace Ps5PluginHub
                         {
                             if (File.Exists(destPath)) continue;
                         }
-                        entry.ExtractToFile(destPath, overwrite: true);
+                        ExtractEntry(entry, destPath, installDir);
                         done++;
                         if (done % 20 == 0)
                             status("Extracting files... (" + done + "/" + total + ")");

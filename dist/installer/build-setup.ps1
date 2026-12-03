@@ -107,7 +107,7 @@ Write-Host '编译 C# 安装器...'
 & $Csc /out:$InstallerExe /target:winexe /win32icon:$IconPath `
   /reference:System.Windows.Forms.dll /reference:System.Drawing.dll `
   /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll `
-  $InstallerCs 2>&1 | ForEach-Object { Write-Host $_ }
+  /reference:System.Management.dll $InstallerCs 2>&1 | ForEach-Object { Write-Host $_ }
 if (-not (Test-Path $InstallerExe)) { throw "C# 安装器编译失败" }
 Write-Host ("  安装器大小: {0:N0} 字节" -f (Get-Item $InstallerExe).Length)
 

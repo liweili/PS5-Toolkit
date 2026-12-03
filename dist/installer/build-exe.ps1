@@ -102,7 +102,7 @@ exit /b 0
 
 # ---------- 编译 C# 包装器 ----------
 Write-Host '编译 C# 包装器...'
-& $Csc /out:$WrapperExe /target:winexe /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll $WrapperCs 2>&1 | Out-Null
+& $Csc /out:$WrapperExe /target:winexe /win32icon:$IconPath /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll /reference:System.Windows.Forms.dll /reference:System.Management.dll /reference:System.dll $WrapperCs 2>&1 | Out-Null
 if (-not (Test-Path $WrapperExe)) { throw "C# 包装器编译失败" }
 Write-Host ("  包装器大小: {0:N0} 字节" -f (Get-Item $WrapperExe).Length)
 

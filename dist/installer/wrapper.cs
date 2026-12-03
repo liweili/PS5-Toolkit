@@ -3,26 +3,25 @@ using System.IO;
 using System.IO.Compression;
 using System.Diagnostics;
 using System.Reflection;
+using System.Windows.Forms;
 
-namespace Ps5PluginHub
+namespace PS5PluginHub
 {
-    class Program
+    internal static class Program
     {
-        static void Main(string[] args)
-        {
-            string installDir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "PS5-Plugin-Hub");
+        private static readonly string InstallDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "PS5-Plugin-Hub");
 
+        [STAThread]
+        private static void Main(string[] args)
+        {
             try
             {
-                // Read this EXE
                 string exePath = Assembly.GetExecutingAssembly().Location;
                 byte[] exeData = File.ReadAllBytes(exePath);
 
-                // Find the FIRST ZIP signature (PK\x03\x04)
-                // The wrapper EXE won't contain this signature, so the first
-                // occurrence marks the start of the appended ZIP archive.
+                // 拼接在 exe 尾部的 ZIP：定位第一个 PK\x03\x04
                 int zipStart = -1;
                 for (int i = 0; i < exeData.Length - 4; i++)
                 {
@@ -33,72 +32,156 @@ namespace Ps5PluginHub
                         break;
                     }
                 }
-
                 if (zipStart < 0)
                 {
-                    Console.WriteLine("Error: App data not found.");
-                    Console.ReadKey();
+                    MessageBox.Show("安装包数据不完整，请重新下载。", "PS5 插件更新中心",
+                        MessageBoxButtons.OK, MessageBoxIcon.Error);
                     return;
                 }
 
-                // Extract ZIP bytes
                 byte[] zipBytes = new byte[exeData.Length - zipStart];
                 Array.Copy(exeData, zipStart, zipBytes, 0, zipBytes.Length);
 
-                // Create install directory
-                Directory.CreateDirectory(installDir);
+                Directory.CreateDirectory(InstallDir);
+                StopInstalledProcesses();
 
-                // Save ZIP to temp
                 string tempZip = Path.Combine(Path.GetTempPath(),
                     "ps5-hub-" + Guid.NewGuid().ToString("N") + ".zip");
                 File.WriteAllBytes(tempZip, zipBytes);
-
                 try
                 {
-                    // Extract using ZipArchive (overwrite existing files)
                     using (ZipArchive archive = ZipFile.OpenRead(tempZip))
                     {
                         foreach (ZipArchiveEntry entry in archive.Entries)
                         {
-                            string destPath = Path.Combine(installDir, entry.FullName);
-                            string destDir = Path.GetDirectoryName(destPath);
-                            if (!Directory.Exists(destDir))
-                                Directory.CreateDirectory(destDir);
-
                             if (entry.FullName.EndsWith("/") || entry.FullName.EndsWith("\\"))
                                 continue;
 
-                            entry.ExtractToFile(destPath, overwrite: true);
+                            string destPath = Path.Combine(InstallDir, entry.FullName);
+                            string destDir = Path.GetDirectoryName(destPath);
+                            if (!Directory.Exists(destDir)) Directory.CreateDirectory(destDir);
+
+                            ExtractEntry(entry, destPath);
                         }
                     }
                 }
                 finally
                 {
-                    File.Delete(tempZip);
+                    try { File.Delete(tempZip); } catch { }
                 }
 
-                // Run start.bat via cmd.exe with 'start' to detach it
-                string startBat = Path.Combine(installDir, "start.bat");
-                if (File.Exists(startBat))
+                // 清理腾位过程中留下的 .old 文件
+                try
+                {
+                    foreach (string oldFile in Directory.GetFiles(InstallDir, "*.old", SearchOption.AllDirectories))
+                    {
+                        try { File.Delete(oldFile); } catch { }
+                    }
+                }
+                catch { }
+
+                string desktopExe = Path.Combine(InstallDir, "PS5HubDesktop.exe");
+                if (File.Exists(desktopExe))
                 {
                     Process.Start(new ProcessStartInfo
                     {
-                        FileName = "cmd.exe",
-                        Arguments = "/c start \"\" \"" + startBat + "\"",
-                        WorkingDirectory = installDir,
-                        UseShellExecute = false,
-                        CreateNoWindow = true
+                        FileName = desktopExe,
+                        WorkingDirectory = InstallDir,
+                        UseShellExecute = true
                     });
+                }
+                else
+                {
+                    string startBat = Path.Combine(InstallDir, "start.bat");
+                    if (File.Exists(startBat))
+                    {
+                        Process.Start(new ProcessStartInfo
+                        {
+                            FileName = "cmd.exe",
+                            Arguments = "/c start \"\" \"" + startBat + "\"",
+                            WorkingDirectory = InstallDir,
+                            UseShellExecute = false,
+                            CreateNoWindow = true
+                        });
+                    }
+                    else
+                    {
+                        MessageBox.Show("解压完成，但未找到主程序，请重新下载安装包。", "PS5 插件更新中心",
+                            MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    }
                 }
             }
             catch (Exception ex)
             {
                 string logPath = Path.Combine(Path.GetTempPath(), "ps5-hub-error.log");
-                File.WriteAllText(logPath, ex.ToString());
-                Console.WriteLine("Error: " + ex.Message);
-                Console.WriteLine("Log: " + logPath);
-                Console.ReadKey();
+                try { File.WriteAllText(logPath, ex.ToString()); } catch { }
+                MessageBox.Show("启动失败：" + ex.Message + "\n\n日志：" + logPath,
+                    "PS5 插件更新中心", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
+        }
+
+        /// <summary>解压单个文件；被占用时停止进程、改名腾位并重试</summary>
+        private static void ExtractEntry(ZipArchiveEntry entry, string destPath)
+        {
+            try { entry.ExtractToFile(destPath, true); return; }
+            catch (IOException) { }
+
+            StopInstalledProcesses();
+
+            for (int i = 0; i < 6; i++)
+            {
+                try { entry.ExtractToFile(destPath, true); return; }
+                catch (IOException)
+                {
+                    try
+                    {
+                        if (File.Exists(destPath))
+                        {
+                            string oldPath = destPath + ".old";
+                            if (File.Exists(oldPath)) File.Delete(oldPath);
+                            File.Move(destPath, oldPath);
+                        }
+                    }
+                    catch { }
+                    System.Threading.Thread.Sleep(700);
+                }
+            }
+            entry.ExtractToFile(destPath, true);
+        }
+
+        /// <summary>停止正在运行的桌面程序与本地 node 服务，避免文件占用</summary>
+        private static void StopInstalledProcesses()
+        {
+            try
+            {
+                foreach (Process p in Process.GetProcessesByName("PS5HubDesktop"))
+                {
+                    try { p.Kill(); } catch { }
+                }
+            }
+            catch { }
+
+            try
+            {
+                using (var searcher = new System.Management.ManagementObjectSearcher(
+                    "SELECT ProcessId,CommandLine FROM Win32_Process WHERE Name='node.exe'"))
+                {
+                    foreach (System.Management.ManagementObject mo in searcher.Get())
+                    {
+                        string cmd = Convert.ToString(mo["CommandLine"]);
+                        if (string.IsNullOrEmpty(cmd)) continue;
+                        if (cmd.IndexOf(InstallDir, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            cmd.IndexOf("local\\scripts\\server.js", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            cmd.IndexOf("local/scripts/server.js", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            try { Process.GetProcessById(Convert.ToInt32(mo["ProcessId"])).Kill(); } catch { }
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            System.Threading.Thread.Sleep(1200);
         }
     }
 }
