@@ -150,6 +150,7 @@ async function fetchCustomRepoMeta(source) {
 
 // 把 GitHub API 返回的数据转换成与上游数据库一致的仓库对象结构
 function customRepoFromApi(source, repoInfo, release) {
+  repoInfo = repoInfo || {};
   const assets = release && Array.isArray(release.assets)
     ? release.assets.map((a) => ({
         id: a.id || 0,
@@ -429,7 +430,11 @@ async function main() {
       console.log(`[自定义来源] ${src.fullName}：获取成功`);
     } catch (err) {
       customErrors.push({ fullName: src.fullName, error: String(err.message || err) });
-      console.log(`[自定义来源] ${src.fullName}：获取失败 - ${err.message || err}`);
+      console.log(`[自定义来源] ${src.fullName}：获取失败 - ${err.message || err}，已保留基础条目`);
+      // 抓取失败（无 release / 网络异常）也写入基础条目，保证收藏与分类中能看到该来源
+      const fallback = customRepoFromApi(src, {}, null);
+      if (src.descriptionZh) fallback.description = String(src.descriptionZh);
+      customRepos.push(fallback);
     }
   }
   if (customRepos.length) {
