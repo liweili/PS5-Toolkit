@@ -1605,11 +1605,21 @@ async function savePreviewSource(p) {
     $('sourcePreview').innerHTML = '';
     $('sourceUrlInput').value = '';
     renderSourceList();
-    renderCategories();
-    toast(
-      `已保存来源：${res.source.fullName}${wantFav ? '，并设为重点收藏（同步后显示）' : ''}，下次同步生效`,
-      'success'
-    );
+    await refreshData(true);
+    renderSourceList();
+    const newName = res.source.fullName;
+    if (state.syncRunning) {
+      toast(`已保存来源：${newName}，当前同步结束后将再次同步`, 'info');
+      const pending = setInterval(() => {
+        if (!state.syncRunning) {
+          clearInterval(pending);
+          runSync(true);
+        }
+      }, 1500);
+    } else {
+      toast(`已保存来源：${newName}，正在同步该来源…`, 'success');
+      runSync(true);
+    }
   } catch (err) {
     toast(err.message || '保存失败', 'error');
   } finally {
