@@ -31,7 +31,8 @@ const DEFAULT_CONFIG = {
   autoSyncOnStart: true,
   syncIfOlderThanHours: 6,
   maxAutoTranslate: 30,
-  translateEmail: ''
+  translateEmail: '',
+  customSources: []
 };
 
 function ensureDir(dir) {
@@ -60,6 +61,69 @@ function saveConfig(patch) {
   const cfg = { ...loadConfig(), ...patch };
   writeJson(CONFIG_PATH, cfg);
   return cfg;
+}
+
+/* ---------- 自定义更新检测来源 ---------- */
+// 解析用户输入的 GitHub 仓库地址，支持以下形式：
+//   https://github.com/owner/repo
+//   https://github.com/owner/repo.git
+//   https://github.com/owner/repo/tree/main/xxx
+//   git@github.com:owner/repo.git
+//   owner/repo
+// 返回 { owner, repo, fullName }，无法识别时返回 null。
+function parseGithubSource(input) {
+  let s = String(input == null ? '' : input).trim();
+  if (!s) return null;
+  s = s.replace(/^git\+/, '');
+  let m = s.match(/^git@github\.com:([^/]+)\/([^/#?]+?)(?:\.git)?(?:\/.*)?$/i);
+  if (m) return { owner: m[1], repo: m[2], fullName: `${m[1]}/${m[2]}` };
+  m = s.match(/^https?:\/\/(?:www\.)?github\.com\/([^/]+)\/([^/#?]+?)(?:\.git)?(?:\/.*)?$/i);
+  if (m) return { owner: m[1], repo: m[2], fullName: `${m[1]}/${m[2]}` };
+  m = s.match(/^([\w.-]+)\/([\w.-]+)$/);
+  if (m) return { owner: m[1], repo: m[2], fullName: `${m[1]}/${m[2]}` };
+  return null;
+}
+
+function listCustomSources() {
+  const cfg = loadConfig();
+  return Array.isArray(cfg.customSources) ? cfg.customSources : [];
+}
+
+// 添加自定义来源；重复（包括已在收录列表中的仓库）返回错误信息，不会重复累加。
+function addCustomSource(url) {
+  const parsed = parseGithubSource(url);
+  if (!parsed) {
+    return { ok: false, error: '无法识别的 GitHub 仓库地址，请输入如 https://github.com/owner/repo 的地址' };
+  }
+  const sources = listCustomSources();
+  const dupSelf = sources.find((x) => x.fullName.toLowerCase() === parsed.fullName.toLowerCase());
+  if (dupSelf) {
+    return { ok: false, duplicate: true, error: `来源重复：${parsed.fullName} 已在自定义列表中，无需重复添加` };
+  }
+  // 与现有收录的插件比对，已在列表中的仓库没有再检测的意义
+  const db = readJson(DATA_FILE, null);
+  const existInDb = db && Array.isArray(db.repos) && db.repos.some((r) => {
+    const fn = String(r.fullName || '');
+    const keyLike = String(r.key || '');
+    return fn.toLowerCase() === parsed.fullName.toLowerCase() || keyLike.toLowerCase() === parsed.fullName.toLowerCase();
+  });
+  if (existInDb) {
+    return { ok: false, duplicate: true, inDatabase: true, error: `${parsed.fullName} 已在插件收录列表中，无需重复添加` };
+  }
+  const entry = { ...parsed, url: `https://github.com/${parsed.fullName}`, addedAt: nowLocal() };
+  saveConfig({ customSources: [...sources, entry] });
+  return { ok: true, source: entry, sources: [...sources, entry] };
+}
+
+function removeCustomSource(fullName) {
+  const target = String(fullName == null ? '' : fullName).trim().toLowerCase();
+  const sources = listCustomSources();
+  const next = sources.filter((x) => String(x.fullName || '').toLowerCase() !== target);
+  if (next.length === sources.length) {
+    return { ok: false, error: '未找到该自定义来源' };
+  }
+  saveConfig({ customSources: next });
+  return { ok: true, sources: next };
 }
 
 function todayLocal() {
@@ -1559,6 +1623,7 @@ async function handleApi(req, res, pathname, searchParams) {
         deleteOldVersions: cfg.deleteOldVersions,
         autoSyncOnStart: cfg.autoSyncOnStart,
         syncIfOlderThanHours: cfg.syncIfOlderThanHours,
+        customSources: Array.isArray(cfg.customSources) ? cfg.customSources : [],
         port: cfg.port
       },
       downloads
@@ -1612,6 +1677,26 @@ async function handleApi(req, res, pathname, searchParams) {
     const cfg = saveConfig(patch);
     ensureDir(cfg.downloadDir);
     return sendJson(res, 200, { ok: true, config: cfg });
+  }
+
+  // ---------- 自定义更新检测来源 ----------
+  if (pathname === '/api/custom-sources' && method === 'GET') {
+    return sendJson(res, 200, { ok: true, sources: listCustomSources() });
+  }
+
+  if (pathname === '/api/custom-sources' && method === 'POST') {
+    const body = await readBody(req);
+    const result = addCustomSource(body.url);
+    if (!result.ok) return sendJson(res, 400, { ok: false, duplicate: Boolean(result.duplicate), error: result.error });
+    return sendJson(res, 200, { ok: true, source: result.source, sources: result.sources });
+  }
+
+  if (pathname === '/api/custom-sources' && method === 'DELETE') {
+    const body = await readBody(req);
+    const fullName = body.fullName || searchParams.get('fullName');
+    const result = removeCustomSource(fullName);
+    if (!result.ok) return sendJson(res, 404, { ok: false, error: result.error });
+    return sendJson(res, 200, { ok: true, sources: result.sources });
   }
 
   if (pathname === '/api/download' && method === 'POST') {

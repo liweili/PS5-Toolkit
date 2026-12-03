@@ -99,6 +99,103 @@ async function fetchUpstreamDb() {
   }
 }
 
+// ---------- 自定义更新检测来源 ----------
+// 抓取单个自定义 GitHub 仓库的元数据与最新 Release。
+// 优先直连 api.github.com，失败时依次尝试 ghfast.top、gh-proxy.com 镜像。
+const CUSTOM_API_MIRRORS = ['', 'https://ghfast.top/', 'https://gh-proxy.com/'];
+
+function describeApiError(status) {
+  if (status === 404) return '仓库不存在或已改名（HTTP 404）';
+  if (status === 403) return 'GitHub API 访问受限（HTTP 403，可能是匿名请求限额或私有仓库）';
+  return `HTTP ${status}`;
+}
+
+async function fetchCustomRepoMeta(source) {
+  const headers = { 'User-Agent': 'PS5-Local-Hub/1.0', Accept: 'application/vnd.github+json' };
+  const base = `https://api.github.com/repos/${source.fullName}`;
+
+  async function getJson(url) {
+    const res = await fetch(url, { headers });
+    if (!res.ok) throw new Error(describeApiError(res.status));
+    return res.json();
+  }
+
+  let repoInfo = null;
+  let lastErr = null;
+  for (const mirror of CUSTOM_API_MIRRORS) {
+    try {
+      repoInfo = await getJson(mirror + base);
+      break;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  if (!repoInfo || !repoInfo.full_name) {
+    throw new Error(`获取仓库信息失败：${lastErr ? lastErr.message : '无响应'}`);
+  }
+
+  let release = null;
+  for (const mirror of CUSTOM_API_MIRRORS) {
+    try {
+      release = await getJson(mirror + base + '/releases/latest');
+      break;
+    } catch (err) {
+      if (/HTTP 404/.test(String(err.message))) break; // 无 Release 属正常
+    }
+  }
+
+  return { repoInfo, release };
+}
+
+// 把 GitHub API 返回的数据转换成与上游数据库一致的仓库对象结构
+function customRepoFromApi(source, repoInfo, release) {
+  const assets = release && Array.isArray(release.assets)
+    ? release.assets.map((a) => ({
+        id: a.id || 0,
+        name: a.name,
+        size: a.size || 0,
+        downloadCount: a.download_count || 0,
+        downloadUrl: a.browser_download_url,
+        contentType: a.content_type || '',
+        updatedAt: a.updated_at || ''
+      }))
+    : [];
+  const pushedAt = repoInfo.pushed_at || '';
+  const threeDaysAgo = Date.now() - 3 * 86400000;
+  const htmlUrl = repoInfo.html_url || source.url || `https://github.com/${source.fullName}`;
+  return {
+    id: repoInfo.id || 0,
+    url: htmlUrl,
+    owner: (repoInfo.owner && repoInfo.owner.login) || source.owner,
+    ownerAvatar: (repoInfo.owner && repoInfo.owner.avatar_url) || '',
+    name: repoInfo.name || source.repo,
+    fullName: repoInfo.full_name || source.fullName,
+    description: repoInfo.description || '',
+    customNotes: '',
+    tags: ['自定义来源'],
+    categoryId: 'custom',
+    stars: repoInfo.stargazers_count || 0,
+    forks: repoInfo.forks_count || 0,
+    openIssues: repoInfo.open_issues_count || 0,
+    language: repoInfo.language || '',
+    license: repoInfo.license && repoInfo.license.spdx_id && repoInfo.license.spdx_id !== 'NOASSERTION' ? repoInfo.license.spdx_id : '',
+    defaultBranch: repoInfo.default_branch || 'main',
+    pushedAt,
+    updatedAt: repoInfo.updated_at || '',
+    htmlUrl,
+    hasNewCommitsAlert: pushedAt ? new Date(pushedAt).getTime() > threeDaysAgo : false,
+    latestRelease: release
+      ? {
+          tagName: release.tag_name || '',
+          name: release.name || release.tag_name || '',
+          publishedAt: release.published_at || '',
+          htmlUrl: release.html_url || htmlUrl,
+          assets
+        }
+      : null
+  };
+}
+
 function decodeEntities(text) {
   return String(text)
     .replace(/&#39;/g, "'")
@@ -316,6 +413,30 @@ async function main() {
   syncInfo.firstRun = isFirstRun;
   syncInfo.sourceExportedAt = db.exportedAt || null;
 
+  // 合并自定义更新检测来源：抓取成功后并入上游数据，统一参与去重与差异比对
+  const customSources = Array.isArray(config.customSources) ? config.customSources : [];
+  const customRepos = [];
+  const customErrors = [];
+  for (const src of customSources) {
+    if (!src || !src.fullName) continue;
+    try {
+      const { repoInfo, release } = await fetchCustomRepoMeta(src);
+      customRepos.push(customRepoFromApi(src, repoInfo, release));
+      console.log(`[自定义来源] ${src.fullName}：获取成功`);
+    } catch (err) {
+      customErrors.push({ fullName: src.fullName, error: String(err.message || err) });
+      console.log(`[自定义来源] ${src.fullName}：获取失败 - ${err.message || err}`);
+    }
+  }
+  if (customRepos.length) {
+    db.repos = [...db.repos, ...customRepos];
+  }
+  syncInfo.customSources = {
+    total: customSources.length,
+    ok: customRepos.length,
+    errors: customErrors
+  };
+
   // 去重：同一 fullName + categoryId 只保留一条
   const seen = new Set();
   const repos = [];
@@ -345,6 +466,16 @@ async function main() {
       originalName: 'unassigned',
       description: (categoriesZh.unassigned && categoriesZh.unassigned.description) || '暂未归类的项目。',
       color: '#64748b',
+      parentId: null
+    });
+  }
+  if (customRepos.length) {
+    categoryMap.set('custom', {
+      id: 'custom',
+      name: (categoriesZh.custom && categoriesZh.custom.name) || '自定义来源',
+      originalName: 'custom',
+      description: (categoriesZh.custom && categoriesZh.custom.description) || '在设置中手动添加的更新检测来源。',
+      color: '#a78bfa',
       parentId: null
     });
   }

@@ -256,6 +256,15 @@
             <input id="settingsAutoSync" type="checkbox" />
             <i class="switch" aria-hidden="true"></i>
           </label>
+          <div class="field source-field">
+            <span>自定义更新检测来源</span>
+            <div class="source-row">
+              <input id="settingsSourceUrl" type="text" placeholder="https://github.com/owner/repo" spellcheck="false" />
+              <button class="btn ghost" id="settingsSourceAdd" type="button">添加</button>
+            </div>
+            <small class="muted">填写 GitHub 仓库地址（支持 owner/repo 形式），同步时会一并检测更新；重复添加会提醒，不会重复累加。</small>
+            <div id="settingsSourceList" class="source-list"></div>
+          </div>
         </div>
         <footer class="modal-foot">
           <span></span>

@@ -1416,7 +1416,68 @@ function openSettings() {
   $('settingsDir').value = state.config.downloadDir || '';
   $('settingsKeepOld').checked = !state.config.deleteOldVersions;
   $('settingsAutoSync').checked = Boolean(state.config.autoSyncOnStart);
+  $('settingsSourceUrl').value = '';
+  renderCustomSources();
   showModal('settingsModal');
+}
+
+/* ---------- 自定义更新检测来源 ---------- */
+function renderCustomSources() {
+  const list = $('settingsSourceList');
+  const sources = Array.isArray(state.config.customSources) ? state.config.customSources : [];
+  if (!sources.length) {
+    list.innerHTML = '<p class="muted source-empty">还没有添加自定义来源。</p>';
+    return;
+  }
+  list.innerHTML = sources
+    .map(
+      (s) => `
+      <div class="source-item" data-fullname="${esc(s.fullName)}">
+        <a class="source-name" href="${esc(s.url || `https://github.com/${s.fullName}`)}" target="_blank" rel="noopener">${esc(s.fullName)}</a>
+        <span class="source-added muted">${esc(String(s.addedAt || '').slice(0, 10))}</span>
+        <button class="icon-btn source-del" data-del-source="${esc(s.fullName)}" title="移除" aria-label="移除 ${esc(s.fullName)}">
+          <svg viewBox="0 0 24 24" class="icon"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        </button>
+      </div>`
+    )
+    .join('');
+}
+
+async function addCustomSource() {
+  const input = $('settingsSourceUrl');
+  const url = input.value.trim();
+  if (!url) {
+    toast('请先填写 GitHub 仓库地址', 'error');
+    return;
+  }
+  try {
+    const res = await api('/api/custom-sources', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url })
+    });
+    state.config.customSources = res.sources || [];
+    input.value = '';
+    renderCustomSources();
+    toast(`已添加来源：${res.source.fullName}，下次同步生效`, 'success');
+  } catch (err) {
+    toast(err.message || '添加失败', 'error');
+  }
+}
+
+async function removeCustomSource(fullName) {
+  try {
+    const res = await api('/api/custom-sources', {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fullName })
+    });
+    state.config.customSources = res.sources || [];
+    renderCustomSources();
+    toast(`已移除来源：${fullName}`, 'success');
+  } catch (err) {
+    toast(err.message || '移除失败', 'error');
+  }
 }
 
 async function saveSettings() {
@@ -1467,6 +1528,14 @@ function bindEvents() {
     });
   });
   $('settingsBtn').addEventListener('click', openSettings);
+  $('settingsSourceAdd').addEventListener('click', addCustomSource);
+  $('settingsSourceUrl').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') addCustomSource();
+  });
+  $('settingsSourceList').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-del-source]');
+    if (btn) removeCustomSource(btn.dataset.delSource);
+  });
   $('clearSelBtn').addEventListener('click', () => {
     state.selected.clear();
     syncCheckboxes();
