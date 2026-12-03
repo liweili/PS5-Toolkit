@@ -7,5 +7,6 @@
   "syncIfOlderThanHours": 6,
   "maxAutoTranslate": 30,
   "translateEmail": "",
+  "customSources": [],
   "openPageOnStart": false
 }
