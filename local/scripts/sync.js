@@ -8,13 +8,19 @@
  */
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 const { execFileSync } = require('child_process');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const LOCAL = path.join(ROOT, 'local');
 const UPSTREAM_DB = path.join(ROOT, 'json', 'repos-database.json');
-const I18N_DIR = path.join(LOCAL, 'i18n');
-const STATE_DIR = path.join(LOCAL, 'state');
+// 与 server.js 保持一致：配置/状态等用户数据放在独立数据目录，程序目录只放程序文件。
+// 默认固定在「文档\PS5-Plugin-Hub」，可用环境变量 PS5_HUB_DATA 指定其它位置。
+const DATA_ROOT = process.env.PS5_HUB_DATA
+  ? path.resolve(process.env.PS5_HUB_DATA)
+  : path.join(process.env.USERPROFILE || os.homedir(), 'Documents', 'PS5-Plugin-Hub');
+const I18N_DIR = path.join(DATA_ROOT, 'i18n');
+const STATE_DIR = path.join(DATA_ROOT, 'state');
 const LOG_DIR = path.join(LOCAL, 'logs');
 const SITE_DATA = path.join(LOCAL, 'site', 'data');
 
@@ -23,7 +29,40 @@ const CATEGORY_ZH_PATH = path.join(I18N_DIR, 'categories-zh.json');
 const SNAPSHOT_PATH = path.join(STATE_DIR, 'snapshot.json');
 const DAILY_PATH = path.join(STATE_DIR, 'daily-updates.json');
 const LATEST_SYNC_PATH = path.join(STATE_DIR, 'latest-sync.json');
-const CONFIG_PATH = path.join(LOCAL, 'config.json');
+const CONFIG_PATH = path.join(DATA_ROOT, 'config.json');
+
+// 旧版本把状态文件放在程序目录 local/ 下，迁移一次（不覆盖已有数据）
+function migrateLegacyState() {
+  try {
+    fs.mkdirSync(DATA_ROOT, { recursive: true });
+    const legacyConfig = path.join(LOCAL, 'config.json');
+    if (!fs.existsSync(CONFIG_PATH) && fs.existsSync(legacyConfig)) {
+      fs.copyFileSync(legacyConfig, CONFIG_PATH);
+    }
+    const legacyState = path.join(LOCAL, 'state');
+    if (fs.existsSync(legacyState)) {
+      fs.mkdirSync(STATE_DIR, { recursive: true });
+      for (const name of ['snapshot.json', 'daily-updates.json', 'latest-sync.json']) {
+        const src = path.join(legacyState, name);
+        const dst = path.join(STATE_DIR, name);
+        if (fs.existsSync(src) && !fs.existsSync(dst)) {
+          try { fs.copyFileSync(src, dst); } catch {}
+        }
+      }
+    }
+    const legacyI18n = path.join(LOCAL, 'i18n');
+    if (fs.existsSync(legacyI18n)) {
+      fs.mkdirSync(I18N_DIR, { recursive: true });
+      for (const name of ['descriptions-zh.json', 'categories-zh.json']) {
+        const src = path.join(legacyI18n, name);
+        const dst = path.join(I18N_DIR, name);
+        if (fs.existsSync(src) && !fs.existsSync(dst)) {
+          try { fs.copyFileSync(src, dst); } catch {}
+        }
+      }
+    }
+  } catch {}
+}
 
 // 上游仓库原始数据地址（git pull 不可用时的兜底下载源）
 const UPSTREAM_DB_URL =
@@ -102,8 +141,9 @@ async function fetchUpstreamDb() {
 
 // ---------- 自定义更新检测来源 ----------
 // 抓取单个自定义 GitHub 仓库的元数据与最新 Release。
-// 优先直连 api.github.com，失败时依次尝试 ghfast.top、gh-proxy.com 镜像。
-const CUSTOM_API_MIRRORS = ['', 'https://ghfast.top/', 'https://gh-proxy.com/'];
+// 优先直连 api.github.com，失败时依次尝试 gh-proxy.com、ghfast.top 镜像。
+// 注意：ghfast.top 不代理 api.github.com（返回 403），因此排在 gh-proxy 之后。
+const CUSTOM_API_MIRRORS = ['', 'https://gh-proxy.com/', 'https://ghfast.top/'];
 
 function describeApiError(status) {
   if (status === 404) return '仓库不存在或已改名（HTTP 404）';
@@ -360,6 +400,7 @@ function renderMarkdown(day, syncInfo) {
 }
 
 async function main() {
+  migrateLegacyState();
   ensureDir(STATE_DIR);
   ensureDir(LOG_DIR);
   ensureDir(SITE_DATA);
