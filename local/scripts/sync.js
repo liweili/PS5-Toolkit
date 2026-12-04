@@ -64,9 +64,40 @@ function migrateLegacyState() {
   } catch {}
 }
 
-// 上游仓库原始数据地址（git pull 不可用时的兜底下载源）
-const UPSTREAM_DB_URL =
-  'https://raw.githubusercontent.com/nexgen999/PS5-Repository-List/main/json/repos-database.json';
+// 上游仓库原始数据（git pull 不可用时的兜底下载源）
+const UPSTREAM_REPO = 'nexgen999/PS5-Repository-List';
+const UPSTREAM_DB_FILE = 'json/repos-database.json';
+// 兜底下载通道：jsDelivr CDN（国内最快）→ GitHub 直连 → 国内镜像，逐个尝试
+const UPSTREAM_DB_URLS = [
+  'https://cdn.jsdelivr.net/gh/' + UPSTREAM_REPO + '@main/' + UPSTREAM_DB_FILE,
+  'https://raw.githubusercontent.com/' + UPSTREAM_REPO + '/main/' + UPSTREAM_DB_FILE,
+  'https://ghfast.top/https://raw.githubusercontent.com/' + UPSTREAM_REPO + '/main/' + UPSTREAM_DB_FILE,
+  'https://gh-proxy.com/https://raw.githubusercontent.com/' + UPSTREAM_REPO + '/main/' + UPSTREAM_DB_FILE
+];
+
+// 兜底：git pull 失败或未安装 git 时，按通道依次下载上游数据文件
+async function fetchUpstreamDb() {
+  let lastErr = null;
+  for (const url of UPSTREAM_DB_URLS) {
+    const label = (() => { try { return new URL(url.replace(/^https?:\/\/[a-z0-9.-]+\/https?:\/\//i, 'https://')).host; } catch { return url; } })();
+    try {
+      const res = await fetch(url, {
+        headers: { 'User-Agent': 'PS5-Local-Hub/1.0' },
+        signal: AbortSignal.timeout(60000)
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const text = await res.text();
+      if (!text || !text.includes('"repos"')) throw new Error('返回内容不是有效的仓库数据');
+      ensureDir(path.dirname(UPSTREAM_DB));
+      fs.writeFileSync(UPSTREAM_DB, text, 'utf8');
+      return { ok: true, message: `已下载最新数据（${label}，${(text.length / 1024 / 1024).toFixed(1)}MB）` };
+    } catch (err) {
+      lastErr = err;
+      console.log(`[同步] 上游数据通道 ${label} 失败：${err.message || err}`);
+    }
+  }
+  return { ok: false, message: `所有通道均失败（${lastErr ? lastErr.message : '无响应'}）` };
+}
 
 function ensureDir(dir) {
   fs.mkdirSync(dir, { recursive: true });
@@ -118,24 +149,6 @@ function gitPull() {
   } catch (err) {
     const msg = String(err.stderr || err.stdout || err.message || 'git pull 失败').trim();
     return { ok: false, message: msg.split('\n').slice(0, 4).join(' ') };
-  }
-}
-
-// 兜底：git pull 失败或未安装 git 时，直接从 GitHub 下载上游数据文件
-async function fetchUpstreamDb() {
-  try {
-    const res = await fetch(UPSTREAM_DB_URL, {
-      headers: { 'User-Agent': 'PS5-Local-Hub/1.0' },
-      signal: AbortSignal.timeout(20000)
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const text = await res.text();
-    if (!text || !text.includes('"repos"')) throw new Error('返回内容不是有效的仓库数据');
-    ensureDir(path.dirname(UPSTREAM_DB));
-    fs.writeFileSync(UPSTREAM_DB, text, 'utf8');
-    return { ok: true, message: '已从 GitHub 下载最新数据' };
-  } catch (err) {
-    return { ok: false, message: String(err.message || err) };
   }
 }
 
