@@ -28,6 +28,22 @@
   display: none !important;
 }
 
+/* 左上角版本号徽章（由服务端注入 __APP_VERSION__） */
+.app-version {
+  display: inline-block;
+  vertical-align: middle;
+  margin-left: 8px;
+  padding: 1px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  font-family: var(--mono);
+  color: var(--accent-2);
+  background: rgba(94, 231, 255, 0.08);
+  white-space: nowrap;
+}
+
 /* 新版本提示横幅：下载中显示进度，就绪后显示「立即更新并重启」 */
 .update-banner {
   display: flex;

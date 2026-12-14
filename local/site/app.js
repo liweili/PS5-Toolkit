@@ -1190,7 +1190,7 @@ async function runSync(silent, force) {
     if (sync.ok) {
       notifySyncResult();
       // 服务端在同步完成后自动检测新版本，稍等片刻刷新更新提示
-      setTimeout(pollUpdate, 3000);
+      setTimeout(noticeUpdateCheckFailure, 3000);
     } else {
       toast(`同步失败：${sync.lastError || sync.error || '请查看日志'}`, 'error');
     }
@@ -1240,12 +1240,22 @@ function renderUpdate(u) {
 }
 
 async function pollUpdate() {
-  if (STATIC_MODE) return;
+  if (STATIC_MODE) return null;
   try {
     const u = await api('/api/update');
     renderUpdate(u);
+    return u;
   } catch {
     // 后端暂时不可用（如正在重启更新）时保持现状，下轮再试
+    return null;
+  }
+}
+
+/* 同步完成后确认更新检测结果：检测失败时明确提示，避免“检测不到新版”被静默吞掉 */
+async function noticeUpdateCheckFailure() {
+  const u = await pollUpdate();
+  if (u && u.status === 'error' && !u.latestVersion) {
+    toast(`新版本检测失败：${u.error || '网络异常'}，下次同步会自动重试`, 'info');
   }
 }
 
@@ -2182,7 +2192,10 @@ async function watchRunningSync() {
   try {
     const sync = await pollSync();
     await refreshData(true);
-    if (sync.ok) notifySyncResult();
+    if (sync.ok) {
+      notifySyncResult();
+      setTimeout(noticeUpdateCheckFailure, 3000);
+    }
     else toast(`后台同步失败：${sync.lastError || sync.error || '请查看日志'}`, 'error');
   } catch (err) {
     toast(`等待同步失败：${err.message}`, 'error');
@@ -2196,6 +2209,9 @@ async function watchRunningSync() {
 /* ---------- 启动 ---------- */
 async function init() {
   bindEvents();
+  // 静态部署（GitHub Pages）没有后端注入版本号，隐藏占位符
+  const verEl = $('appVersion');
+  if (verEl && verEl.textContent.indexOf('__APP_VERSION__') !== -1) verEl.hidden = true;
   if (STATIC_MODE) {
     applyStaticMode();
     showLoading('正在加载插件数据...');

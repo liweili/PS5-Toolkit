@@ -11,8 +11,8 @@ const { spawn } = require('child_process');
 const ROOT = path.resolve(__dirname, '..', '..');
 const LOCAL = path.join(ROOT, 'local');
 
-// 当前软件版本（发布新版时同步修改，与 GitHub Release tag 对应，如 v1.3.10）
-const APP_VERSION = '1.3.10';
+// 当前软件版本（发布新版时同步修改，与 GitHub Release tag 对应，如 v1.3.11）
+const APP_VERSION = '1.3.11';
 const UPDATE_REPO = 'liweili/PS5-Toolkit';
 
 // 用户数据目录：与程序目录分离，覆盖安装 / 升级不会丢失配置、收藏、自定义来源与下载记录。
@@ -673,6 +673,23 @@ function serveStatic(req, res, pathname) {
       return res.end('未找到文件');
     }
     const ext = path.extname(target).toLowerCase();
+    // HTML 页面注入当前版本号（界面左上角显示，占位符 __APP_VERSION__）
+    if (ext === '.html') {
+      fs.readFile(target, 'utf8', (readErr, content) => {
+        if (readErr) {
+          res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+          return res.end('读取文件失败');
+        }
+        const html = content.replaceAll('__APP_VERSION__', 'v' + APP_VERSION);
+        res.writeHead(200, {
+          'Content-Type': MIME[ext],
+          'Content-Length': Buffer.byteLength(html, 'utf8'),
+          'Cache-Control': 'no-cache'
+        });
+        res.end(html);
+      });
+      return;
+    }
     res.writeHead(200, {
       'Content-Type': MIME[ext] || 'application/octet-stream',
       'Content-Length': stat.size,
@@ -1415,21 +1432,46 @@ function updateSnapshot() {
   };
 }
 
-// 检测最新 Release（API 多镜像串行尝试，与自定义来源抓取通道一致）
+// 备用检测通道：GitHub 的 /releases/latest 会 302 跳转到最新 tag 页面，
+// 从跳转地址即可解析版本号，不经过 API（避免 API 镜像缓存与匿名限额影响检测）。
+// 实测直连与 ghfast 可用；gh-proxy 会改写跳转地址拿不到 tag，不使用。
+async function fetchLatestTagViaRedirect() {
+  const channels = ['', 'https://ghfast.top/', 'https://ghproxy.net/'];
+  for (const prefix of channels) {
+    try {
+      const res = await fetch(prefix + `https://github.com/${UPDATE_REPO}/releases/latest?_t=${Date.now()}`, {
+        redirect: 'manual',
+        headers: { 'User-Agent': 'PS5-Local-Hub/1.0', 'Cache-Control': 'no-cache' },
+        signal: AbortSignal.timeout(10000)
+      });
+      const loc = res.headers.get('location') || '';
+      const m = loc.match(/\/releases\/tag\/(v?[0-9][\w.-]*)/i);
+      if (m) return m[1];
+    } catch {}
+  }
+  return null;
+}
+
+// 检测最新 Release（API 多镜像串行尝试 + 防缓存；全失败时走 302 重定向兜底）
 async function checkForUpdate() {
   if (updateChecking) return updateChecking;
   if (['downloading', 'ready', 'applying'].includes(updateState.status)) return updateSnapshot();
   updateChecking = (async () => {
     updateState.status = 'checking';
     updateState.error = '';
-    const api = `https://api.github.com/repos/${UPDATE_REPO}/releases/latest`;
+    const api = `https://api.github.com/repos/${UPDATE_REPO}/releases/latest?_t=${Date.now()}`;
     const mirrors = ['', 'https://gh-proxy.com/', 'https://ghfast.top/'];
     let release = null;
     let lastErr = null;
     for (const mirror of mirrors) {
       try {
         const res = await fetch(mirror + api, {
-          headers: { 'User-Agent': 'PS5-Local-Hub/1.0', Accept: 'application/vnd.github+json' },
+          headers: {
+            'User-Agent': 'PS5-Local-Hub/1.0',
+            Accept: 'application/vnd.github+json',
+            'Cache-Control': 'no-cache',
+            Pragma: 'no-cache'
+          },
           signal: AbortSignal.timeout(12000)
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -1437,6 +1479,23 @@ async function checkForUpdate() {
         break;
       } catch (err) {
         lastErr = err;
+      }
+    }
+    // API 全部失败：用 302 重定向兜底拿最新版本号，安装包地址按 tag 直接拼接
+    if (!release || !release.tag_name) {
+      const tag = await fetchLatestTagViaRedirect();
+      if (tag) {
+        console.log(`[自动更新] API 不可用，已通过 302 重定向通道获取最新版本 ${tag}`);
+        release = {
+          tag_name: tag,
+          html_url: `https://github.com/${UPDATE_REPO}/releases/tag/${tag}`,
+          body: '',
+          assets: [{
+            name: 'PS5-Plugin-Hub-Setup.exe',
+            browser_download_url: `https://github.com/${UPDATE_REPO}/releases/download/${tag}/PS5-Plugin-Hub-Setup.exe`,
+            size: 0
+          }]
+        };
       }
     }
     if (!release || !release.tag_name) {
