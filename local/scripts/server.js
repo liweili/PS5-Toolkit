@@ -689,8 +689,11 @@ const syncState = {
 };
 
 // 同步前探测 GitHub 连通性：8 秒内没有响应即视为不可用，直接终止同步。
-// 同时探测直连与镜像，任一可用即通过（本机可能只能走 ghfast.top 镜像）。
+// 多通道并发预检，任一可用即通过（与 sync.js 的竞速下载通道保持一致，
+// 避免只探测 raw/ghfast 时两者恰好都超时被误判为“网络异常”）。
 const SYNC_PROBE_URLS = [
+  'https://fastly.jsdelivr.net/gh/nexgen999/PS5-Repository-List@main/json/repos-database.json',
+  'https://cdn.jsdelivr.net/gh/nexgen999/PS5-Repository-List@main/json/repos-database.json',
   'https://raw.githubusercontent.com/nexgen999/PS5-Repository-List/main/json/repos-database.json',
   'https://ghfast.top/https://raw.githubusercontent.com/nexgen999/PS5-Repository-List/main/json/repos-database.json'
 ];

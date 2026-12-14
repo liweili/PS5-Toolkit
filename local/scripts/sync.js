@@ -67,36 +67,136 @@ function migrateLegacyState() {
 // 上游仓库原始数据（git pull 不可用时的兜底下载源）
 const UPSTREAM_REPO = 'nexgen999/PS5-Repository-List';
 const UPSTREAM_DB_FILE = 'json/repos-database.json';
-// 兜底下载通道：jsDelivr CDN（国内最快）→ GitHub 直连 → 国内镜像，逐个尝试
-const UPSTREAM_DB_URLS = [
-  'https://cdn.jsdelivr.net/gh/' + UPSTREAM_REPO + '@main/' + UPSTREAM_DB_FILE,
-  'https://raw.githubusercontent.com/' + UPSTREAM_REPO + '/main/' + UPSTREAM_DB_FILE,
-  'https://ghfast.top/https://raw.githubusercontent.com/' + UPSTREAM_REPO + '/main/' + UPSTREAM_DB_FILE,
-  'https://gh-proxy.com/https://raw.githubusercontent.com/' + UPSTREAM_REPO + '/main/' + UPSTREAM_DB_FILE
+const UPSTREAM_META_PATH = path.join(STATE_DIR, 'upstream-meta.json');
+// 加速思路借鉴开源项目 dev-sidecar（多镜像测速、失败自动切换）：
+// 不再串行逐个尝试（单个通道挂起会白等 60 秒），而是全部通道并发竞速，
+// 谁先返回有效数据就用谁，其余请求立即中止。jsDelivr 的多个 CDN 节点
+// （cdn / fastly / gcore）在不同网络环境下可用性不同，全部纳入竞速。
+const UPSTREAM_DB_CHANNELS = [
+  { label: 'jsdelivr-fastly', url: `https://fastly.jsdelivr.net/gh/${UPSTREAM_REPO}@main/${UPSTREAM_DB_FILE}` },
+  { label: 'jsdelivr-cdn', url: `https://cdn.jsdelivr.net/gh/${UPSTREAM_REPO}@main/${UPSTREAM_DB_FILE}` },
+  { label: 'jsdelivr-gcore', url: `https://gcore.jsdelivr.net/gh/${UPSTREAM_REPO}@main/${UPSTREAM_DB_FILE}` },
+  { label: 'github-raw', url: `https://raw.githubusercontent.com/${UPSTREAM_REPO}/main/${UPSTREAM_DB_FILE}` },
+  { label: 'ghfast', url: `https://ghfast.top/https://raw.githubusercontent.com/${UPSTREAM_REPO}/main/${UPSTREAM_DB_FILE}` },
+  { label: 'gh-proxy', url: `https://gh-proxy.com/https://raw.githubusercontent.com/${UPSTREAM_REPO}/main/${UPSTREAM_DB_FILE}` },
+  { label: 'ghproxy-net', url: `https://ghproxy.net/https://raw.githubusercontent.com/${UPSTREAM_REPO}/main/${UPSTREAM_DB_FILE}` }
 ];
+const UPSTREAM_CHANNEL_TIMEOUT_MS = 45000;
 
-// 兜底：git pull 失败或未安装 git 时，按通道依次下载上游数据文件
-async function fetchUpstreamDb() {
-  let lastErr = null;
-  for (const url of UPSTREAM_DB_URLS) {
-    const label = (() => { try { return new URL(url.replace(/^https?:\/\/[a-z0-9.-]+\/https?:\/\//i, 'https://')).host; } catch { return url; } })();
+// 启动全通道竞速下载，返回 { promise, cancel }，cancel 用于“上游无更新”时立即中止
+function startUpstreamDownload() {
+  const startedAt = Date.now();
+  const controllers = [];
+  const cancel = () => {
+    for (const c of controllers) {
+      try { c.abort(); } catch {}
+    }
+  };
+
+  const attempts = UPSTREAM_DB_CHANNELS.map((ch) => (async () => {
+    const controller = new AbortController();
+    controllers.push(controller);
+    const timer = setTimeout(() => controller.abort(), UPSTREAM_CHANNEL_TIMEOUT_MS);
+    const t0 = Date.now();
     try {
-      const res = await fetch(url, {
+      const res = await fetch(ch.url, {
         headers: { 'User-Agent': 'PS5-Local-Hub/1.0' },
-        signal: AbortSignal.timeout(60000)
+        signal: controller.signal
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const text = await res.text();
       if (!text || !text.includes('"repos"')) throw new Error('返回内容不是有效的仓库数据');
-      ensureDir(path.dirname(UPSTREAM_DB));
-      fs.writeFileSync(UPSTREAM_DB, text, 'utf8');
-      return { ok: true, message: `已下载最新数据（${label}，${(text.length / 1024 / 1024).toFixed(1)}MB）` };
+      console.log(`[同步] 通道 ${ch.label} 成功（${Date.now() - t0}ms，${(text.length / 1024 / 1024).toFixed(1)}MB）`);
+      return { channel: ch.label, text };
     } catch (err) {
-      lastErr = err;
-      console.log(`[同步] 上游数据通道 ${label} 失败：${err.message || err}`);
+      console.log(`[同步] 通道 ${ch.label} 失败（${Date.now() - t0}ms）：${err.message || err}`);
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  })());
+
+  const promise = (async () => {
+    try {
+      const winner = await Promise.any(attempts);
+      cancel();
+      ensureDir(path.dirname(UPSTREAM_DB));
+      fs.writeFileSync(UPSTREAM_DB, winner.text, 'utf8');
+      return {
+        ok: true,
+        message: `${winner.channel} 竞速胜出（总耗时 ${Date.now() - startedAt}ms，${(winner.text.length / 1024 / 1024).toFixed(1)}MB）`
+      };
+    } catch (err) {
+      cancel();
+      const detail = err && Array.isArray(err.errors)
+        ? err.errors.map((e) => String((e && e.message) || e)).filter(Boolean).slice(0, 3).join('；')
+        : String((err && err.message) || err);
+      return { ok: false, message: `所有通道均失败（${detail}）` };
+    }
+  })();
+
+  return { promise, cancel };
+}
+
+// 兜底下载（无预检场景，例如本地完全无数据时）
+async function fetchUpstreamDb() {
+  return startUpstreamDownload().promise;
+}
+
+// 轻量预检：取上游数据文件的最新提交 sha，用于判断“上游是否有更新”。
+// 请求很小，三个 API 镜像并发竞速，8 秒内拿不到就返回 null（不阻塞下载）。
+async function fetchUpstreamHeadSha() {
+  const api = `https://api.github.com/repos/${UPSTREAM_REPO}/commits?path=${encodeURIComponent(UPSTREAM_DB_FILE)}&sha=main&per_page=1`;
+  const mirrors = ['', 'https://gh-proxy.com/', 'https://ghfast.top/'];
+  const controllers = [];
+  try {
+    const attempts = mirrors.map((mirror) => (async () => {
+      const controller = new AbortController();
+      controllers.push(controller);
+      const timer = setTimeout(() => controller.abort(), 8000);
+      try {
+        const res = await fetch(mirror + api, {
+          headers: { 'User-Agent': 'PS5-Local-Hub/1.0', Accept: 'application/vnd.github+json' },
+          signal: controller.signal
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        const sha = Array.isArray(data) && data[0] && data[0].sha;
+        if (!sha) throw new Error('响应中无提交信息');
+        return sha;
+      } finally {
+        clearTimeout(timer);
+      }
+    })());
+    const sha = await Promise.any(attempts);
+    return sha;
+  } catch {
+    return null;
+  } finally {
+    for (const c of controllers) {
+      try { c.abort(); } catch {}
     }
   }
-  return { ok: false, message: `所有通道均失败（${lastErr ? lastErr.message : '无响应'}）` };
+}
+
+// 同步上游数据：下载竞速与“是否有更新”预检同时进行。
+// - 预检确认无更新：立即中止下载，秒级完成，不再重复拉取 9MB+ 文件
+// - 预检失败或有更新：下载已在进行中，不增加任何额外等待
+async function updateUpstreamData() {
+  const meta = readJson(UPSTREAM_META_PATH, {});
+  const hasLocal = fs.existsSync(UPSTREAM_DB);
+  const dl = startUpstreamDownload();
+  const headSha = await fetchUpstreamHeadSha();
+  if (headSha && hasLocal && meta.sha === headSha) {
+    dl.cancel();
+    dl.promise.catch(() => {});
+    return { ok: true, skipped: true, message: '上游数据无更新，已跳过下载' };
+  }
+  const result = await dl.promise;
+  if (result.ok && headSha) {
+    writeJson(UPSTREAM_META_PATH, { sha: headSha, updatedAt: nowLocal() });
+  }
+  return result;
 }
 
 function ensureDir(dir) {
@@ -169,7 +269,7 @@ async function fetchCustomRepoMeta(source) {
   const base = `https://api.github.com/repos/${source.fullName}`;
 
   async function getJson(url) {
-    const res = await fetch(url, { headers, signal: AbortSignal.timeout(20000) });
+    const res = await fetch(url, { headers, signal: AbortSignal.timeout(12000) });
     if (!res.ok) throw new Error(describeApiError(res.status));
     return res.json();
   }
@@ -437,12 +537,15 @@ async function main() {
   if (!skipPull) {
     syncInfo.gitPull = gitPull();
     console.log(`[同步] 拉取上游：${syncInfo.gitPull.ok ? '成功' : '失败'} - ${syncInfo.gitPull.message}`);
-    // git pull 失败时（未安装 git / 非 git 仓库 / 网络问题），尝试从 GitHub 直接下载数据
+    // git pull 失败时（未安装 git / 非 git 仓库 / 网络问题），走多通道竞速下载 + 无更新预检
     if (!syncInfo.gitPull.ok) {
-      console.log('[同步] git pull 失败，尝试从 GitHub 直接下载数据...');
-      const fetchResult = await fetchUpstreamDb();
-      syncInfo.gitPull.message += `；兜底下载：${fetchResult.ok ? '成功' : '失败 - ' + fetchResult.message}`;
-      console.log(`[同步] 兜底下载：${fetchResult.ok ? '成功' : '失败 - ' + fetchResult.message}`);
+      console.log('[同步] git pull 失败，开始多通道竞速下载（含上游更新预检）...');
+      const fetchResult = await updateUpstreamData();
+      const text = fetchResult.skipped
+        ? fetchResult.message
+        : `${fetchResult.ok ? '成功' : '失败'} - ${fetchResult.message}`;
+      syncInfo.gitPull.message += `；兜底下载：${text}`;
+      console.log(`[同步] 兜底下载：${text}`);
     }
   }
 
@@ -473,23 +576,28 @@ async function main() {
   syncInfo.sourceExportedAt = db.exportedAt || null;
 
   // 合并自定义更新检测来源：抓取成功后并入上游数据，统一参与去重与差异比对
+  // 多个来源并行抓取（原来串行等待，任一来源网络差都会拖慢整体同步）
   const customSources = Array.isArray(config.customSources) ? config.customSources : [];
   const customRepos = [];
   const customErrors = [];
-  for (const src of customSources) {
-    if (!src || !src.fullName) continue;
+  const customResults = await Promise.all(customSources.map(async (src) => {
+    if (!src || !src.fullName) return null;
     try {
       const { repoInfo, release } = await fetchCustomRepoMeta(src);
-      customRepos.push(customRepoFromApi(src, repoInfo, release));
       console.log(`[自定义来源] ${src.fullName}：获取成功`);
+      return { src, repo: customRepoFromApi(src, repoInfo, release), error: null };
     } catch (err) {
-      customErrors.push({ fullName: src.fullName, error: String(err.message || err) });
       console.log(`[自定义来源] ${src.fullName}：获取失败 - ${err.message || err}，已保留基础条目`);
       // 抓取失败（无 release / 网络异常）也写入基础条目，保证收藏与分类中能看到该来源
       const fallback = customRepoFromApi(src, {}, null);
       if (src.descriptionZh) fallback.description = String(src.descriptionZh);
-      customRepos.push(fallback);
+      return { src, repo: fallback, error: String(err.message || err) };
     }
+  }));
+  for (const r of customResults) {
+    if (!r) continue;
+    customRepos.push(r.repo);
+    if (r.error) customErrors.push({ fullName: r.src.fullName, error: r.error });
   }
   if (customRepos.length) {
     db.repos = [...db.repos, ...customRepos];
@@ -556,24 +664,35 @@ async function main() {
   }
 
   // 自动翻译新增且暂无中文说明的插件（每日请求量很小）
+  // 3 路并发翻译（原串行逐条请求，新增较多时耗时明显）
   let translatedNow = 0;
   let translateError = null;
   const needTranslate = isFirstRun
     ? []
     : repos.filter((r) => r.description && r.description.trim() && !descriptionsZh[r.fullName]);
   const limit = Math.max(0, Number(config.maxAutoTranslate) || 0);
-  for (const repo of needTranslate.slice(0, limit)) {
-    try {
-      const zh = await translateText(repo.description, config.translateEmail || '');
-      if (zh) {
-        descriptionsZh[repo.fullName] = zh;
-        translatedNow++;
+  const translateQueue = needTranslate.slice(0, limit);
+  let translateCursor = 0;
+  let translateStopped = false;
+  async function translateWorker() {
+    while (!translateStopped) {
+      const idx = translateCursor++;
+      if (idx >= translateQueue.length) return;
+      const repo = translateQueue[idx];
+      try {
+        const zh = await translateText(repo.description, config.translateEmail || '');
+        if (zh) {
+          descriptionsZh[repo.fullName] = zh;
+          translatedNow++;
+        }
+      } catch (err) {
+        translateError = err.message || String(err);
+        translateStopped = true;
+        return;
       }
-    } catch (err) {
-      translateError = err.message || String(err);
-      break;
     }
   }
+  await Promise.all([translateWorker(), translateWorker(), translateWorker()]);
   if (translatedNow > 0) {
     const sorted = {};
     for (const key of Object.keys(descriptionsZh).sort()) sorted[key] = descriptionsZh[key];
