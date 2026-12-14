@@ -2034,10 +2034,16 @@ function bindEvents() {
   $('todayBtn').addEventListener('click', openTodayModal);
   $('updateApplyBtn').addEventListener('click', applyUpdate);
   $('updateRetryBtn').addEventListener('click', retryUpdate);
-  $('appVersion').addEventListener('click', openVersionModal);
+  // 版本号在品牌链接内部，必须阻止冒泡与默认行为，否则会联动打开 GitHub 页面
+  $('appVersion').addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    openVersionModal();
+  });
   $('appVersion').addEventListener('keydown', (e) => {
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
+      e.stopPropagation();
       openVersionModal();
     }
   });
