@@ -3,6 +3,10 @@ local/downloads/
 local/logs/
 local/state/
 local/cheats/
+# 旧版配置残留（配置统一在「文档\PS5-Plugin-Hub」）
+local/config.json
+# 同步生成的页面数据：本地保留最新副本用于打包内置，但不入库
+local/site/data/
 # 误建的嵌套下载目录（测试残留）
 local/local/
 

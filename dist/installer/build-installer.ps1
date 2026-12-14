@@ -52,8 +52,6 @@ Copy-Needed (Join-Path $RepoRoot 'json\repos-database.json') (Join-Path $AppDir 
 Copy-Needed (Join-Path $RepoRoot 'local\scripts')        (Join-Path $AppDir 'local\scripts')
 Copy-Needed (Join-Path $RepoRoot 'local\site')           (Join-Path $AppDir 'local\site')
 Copy-Needed (Join-Path $RepoRoot 'local\i18n')           (Join-Path $AppDir 'local\i18n')
-Copy-Needed (Join-Path $RepoRoot 'local\start.ps1')      (Join-Path $AppDir 'local\start.ps1')
-Copy-Needed (Join-Path $RepoRoot 'local\run-daily.ps1')  (Join-Path $AppDir 'local\run-daily.ps1')
 
 # 用户数据不随安装包分发（配置/收藏/来源/记录统一放在「文档\PS5-Plugin-Hub」）
 Remove-Item (Join-Path $AppDir 'local\config.json') -Force -ErrorAction SilentlyContinue

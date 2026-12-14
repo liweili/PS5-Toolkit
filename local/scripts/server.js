@@ -11,8 +11,8 @@ const { spawn } = require('child_process');
 const ROOT = path.resolve(__dirname, '..', '..');
 const LOCAL = path.join(ROOT, 'local');
 
-// 当前软件版本（发布新版时同步修改，与 GitHub Release tag 对应，如 v1.3.8）
-const APP_VERSION = '1.3.8';
+// 当前软件版本（发布新版时同步修改，与 GitHub Release tag 对应，如 v1.3.9）
+const APP_VERSION = '1.3.9';
 const UPDATE_REPO = 'liweili/PS5-Toolkit';
 
 // 用户数据目录：与程序目录分离，覆盖安装 / 升级不会丢失配置、收藏、自定义来源与下载记录。
@@ -178,7 +178,8 @@ function listCustomSources() {
 }
 
 /* 抓取 GitHub 仓库元数据（直连 + 镜像兜底），供来源解析预览使用 */
-const CUSTOM_API_MIRRORS = ['', 'https://ghfast.top/', 'https://gh-proxy.com/'];
+// 与 sync.js 保持一致：gh-proxy.com 优先（ghfast.top 不代理 api.github.com，实测 403）
+const CUSTOM_API_MIRRORS = ['', 'https://gh-proxy.com/', 'https://ghfast.top/'];
 
 function describeApiError(status) {
   if (status === 404) return '仓库不存在或已改名（HTTP 404）';
@@ -1661,22 +1662,34 @@ function downloadUrls(url) {
 async function pumpStream(job, file, res, fd, controller) {
   const reader = res.body.getReader();
   const started = Date.now();
-  let lastDataAt = Date.now();
   for (;;) {
     if (file.cancelled || job.cancelRequested) {
       controller.abort();
       break;
     }
-    const { done, value } = await reader.read();
-    if (done) break;
-    const buf = Buffer.from(value);
+    // 60 秒读不到数据：中断当前通道并抛错，交给上层切换镜像重试。
+    // 注意不能在收到数据后再比较时间差（那样永远为 0），必须给 read() 本身加超时。
+    let readTimer = null;
+    let step;
+    try {
+      step = await Promise.race([
+        reader.read(),
+        new Promise((_, reject) => {
+          readTimer = setTimeout(() => reject(new Error('网络长时间无响应，切换下载通道')), 60000);
+        })
+      ]);
+    } catch (err) {
+      try { controller.abort(); } catch {}
+      throw err;
+    } finally {
+      clearTimeout(readTimer);
+    }
+    if (step.done) break;
+    const buf = Buffer.from(step.value);
     fs.writeSync(fd, buf);
     file.received += buf.length;
     job.doneBytes += buf.length;
-    lastDataAt = Date.now();
     if (Date.now() - started > 30 * 60 * 1000) throw new Error('下载超时');
-    // 60 秒没有任何数据：中断当前通道，交给上层切换镜像重试
-    if (Date.now() - lastDataAt > 60 * 1000) throw new Error('网络长时间无响应，切换下载通道');
   }
   if (file.cancelled || job.cancelRequested) {
     throw Object.assign(new Error('已取消'), { code: 'CANCELLED' });
@@ -2610,7 +2623,7 @@ try {
   if (cleaned > 0) console.log(`[服务端] 已清理 ${cleaned} 个未完成的 .part 临时文件`);
 } catch {}
 if (!process.execArgv.includes('--use-system-ca') && !process.env.NODE_EXTRA_CA_CERTS) {
-  console.log('[服务端] 提示：如果下载附件出现 fetch failed / 证书错误，请通过 local\\start.ps1 启动（会自动带上 --use-system-ca）。');
+  console.log('[服务端] 提示：如果下载附件出现 fetch failed / 证书错误，请使用 --use-system-ca 参数启动本服务。');
 }
 migrateLegacyData();
 server.listen(Number(cfg.port) || 8123, cfg.host || '127.0.0.1', () => {
