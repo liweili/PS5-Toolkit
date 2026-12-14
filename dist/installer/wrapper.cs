@@ -61,6 +61,15 @@ namespace PS5PluginHub
                             string destDir = Path.GetDirectoryName(destPath);
                             if (!Directory.Exists(destDir)) Directory.CreateDirectory(destDir);
 
+                            // 与安装器一致：用户数据与已同步的页面数据不覆盖，避免升级后数据回退
+                            string rel = entry.FullName.Replace('/', '\\');
+                            if ((rel.StartsWith("local\\downloads\\", StringComparison.OrdinalIgnoreCase) ||
+                                rel.StartsWith("local\\logs\\", StringComparison.OrdinalIgnoreCase) ||
+                                rel.StartsWith("local\\state\\", StringComparison.OrdinalIgnoreCase) ||
+                                rel.StartsWith("local\\site\\data\\", StringComparison.OrdinalIgnoreCase)) &&
+                                File.Exists(destPath))
+                                continue;
+
                             ExtractEntry(entry, destPath);
                         }
                     }

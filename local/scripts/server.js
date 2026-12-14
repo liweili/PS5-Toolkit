@@ -11,8 +11,8 @@ const { spawn } = require('child_process');
 const ROOT = path.resolve(__dirname, '..', '..');
 const LOCAL = path.join(ROOT, 'local');
 
-// 当前软件版本（发布新版时同步修改，与 GitHub Release tag 对应，如 v1.3.7）
-const APP_VERSION = '1.3.7';
+// 当前软件版本（发布新版时同步修改，与 GitHub Release tag 对应，如 v1.3.8）
+const APP_VERSION = '1.3.8';
 const UPDATE_REPO = 'liweili/PS5-Toolkit';
 
 // 用户数据目录：与程序目录分离，覆盖安装 / 升级不会丢失配置、收藏、自定义来源与下载记录。

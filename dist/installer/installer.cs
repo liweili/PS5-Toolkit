@@ -443,9 +443,11 @@ namespace Ps5PluginHub
                             continue;
 
                         string rel = entry.FullName.Replace('/', '\\');
+                        // 用户数据与已同步的页面数据不覆盖（覆盖安装/自动更新时保留，避免数据回退）
                         if (rel.StartsWith("local\\downloads\\", StringComparison.OrdinalIgnoreCase) ||
                             rel.StartsWith("local\\logs\\", StringComparison.OrdinalIgnoreCase) ||
-                            rel.StartsWith("local\\state\\", StringComparison.OrdinalIgnoreCase))
+                            rel.StartsWith("local\\state\\", StringComparison.OrdinalIgnoreCase) ||
+                            rel.StartsWith("local\\site\\data\\", StringComparison.OrdinalIgnoreCase))
                         {
                             if (File.Exists(destPath)) continue;
                         }
