@@ -25,7 +25,7 @@
             </svg>
           </div>
           <div class="brand-text">
-            <h1>PS5 插件更新中心 <span class="app-version" id="appVersion" title="当前软件版本，可与 GitHub Release 最新版对比">__APP_VERSION__</span></h1>
+            <h1>PS5 插件更新中心 <span class="app-version" id="appVersion" role="button" tabindex="0" title="点击查看版本更新内容与发布时间">__APP_VERSION__</span></h1>
             <p>本地同步 · 中文介绍 · 按需下载</p>
           </div>
         </a>
@@ -131,6 +131,28 @@
             下载选中
           </button>
         </div>
+      </div>
+    </div>
+
+    <!-- 版本信息弹窗：点击左上角版本号打开 -->
+    <div class="modal-backdrop" id="versionModal" hidden>
+      <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="versionTitle">
+        <header class="modal-head">
+          <div>
+            <h2 id="versionTitle">版本信息</h2>
+            <p class="muted">当前版本的更新内容与发布时间，以及最新发布</p>
+          </div>
+          <button class="icon-btn close" data-close="versionModal" aria-label="关闭">
+            <svg viewBox="0 0 24 24" class="icon"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          </button>
+        </header>
+        <div class="modal-body" id="versionBody"></div>
+        <footer class="modal-foot">
+          <a class="muted" id="versionAllLink" href="https://github.com/liweili/PS5-Toolkit/releases" target="_blank" rel="noopener noreferrer">查看全部发布记录</a>
+          <div class="foot-actions">
+            <button class="btn ghost" data-close="versionModal">关闭</button>
+          </div>
+        </footer>
       </div>
     </div>
 

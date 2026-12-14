@@ -11,8 +11,8 @@ const { spawn } = require('child_process');
 const ROOT = path.resolve(__dirname, '..', '..');
 const LOCAL = path.join(ROOT, 'local');
 
-// 当前软件版本（发布新版时同步修改，与 GitHub Release tag 对应，如 v1.3.11）
-const APP_VERSION = '1.3.11';
+// 当前软件版本（发布新版时同步修改，与 GitHub Release tag 对应，如 v1.3.12）
+const APP_VERSION = '1.3.12';
 const UPDATE_REPO = 'liweili/PS5-Toolkit';
 
 // 用户数据目录：与程序目录分离，覆盖安装 / 升级不会丢失配置、收藏、自定义来源与下载记录。
@@ -1452,6 +1452,44 @@ async function fetchLatestTagViaRedirect() {
   return null;
 }
 
+// 发布信息查询（版本号点击弹窗用）：最近 10 个 Release，10 分钟内存缓存，防镜像缓存
+let releasesCache = { at: 0, list: null };
+
+async function fetchReleasesList() {
+  if (releasesCache.list && Date.now() - releasesCache.at < 10 * 60 * 1000) return releasesCache.list;
+  const api = `https://api.github.com/repos/${UPDATE_REPO}/releases?per_page=10&_t=${Date.now()}`;
+  const mirrors = ['', 'https://gh-proxy.com/', 'https://ghfast.top/'];
+  for (const mirror of mirrors) {
+    try {
+      const res = await fetch(mirror + api, {
+        headers: {
+          'User-Agent': 'PS5-Local-Hub/1.0',
+          Accept: 'application/vnd.github+json',
+          'Cache-Control': 'no-cache',
+          Pragma: 'no-cache'
+        },
+        signal: AbortSignal.timeout(12000)
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const list = await res.json();
+      if (Array.isArray(list) && list.length) {
+        releasesCache = { at: Date.now(), list };
+        return list;
+      }
+    } catch {}
+  }
+  return releasesCache.list || null;
+}
+
+function releaseBrief(r) {
+  return {
+    version: String(r.tag_name || '').replace(/^v/i, ''),
+    publishedAt: r.published_at || '',
+    notes: String(r.body || ''),
+    url: r.html_url || ''
+  };
+}
+
 // 检测最新 Release（API 多镜像串行尝试 + 防缓存；全失败时走 302 重定向兜底）
 async function checkForUpdate() {
   if (updateChecking) return updateChecking;
@@ -2370,6 +2408,27 @@ async function handleApi(req, res, pathname, searchParams) {
   // ---------- 软件自动更新 ----------
   if (pathname === '/api/update' && method === 'GET') {
     return sendJson(res, 200, updateSnapshot());
+  }
+
+  // 版本详情（点击左上角版本号）：当前版本与最新版本的更新内容、发布时间
+  if (pathname === '/api/version/info' && method === 'GET') {
+    const list = await fetchReleasesList();
+    const findByVersion = (ver) => {
+      const r = (list || []).find((x) => String(x.tag_name || '').replace(/^v/i, '') === ver);
+      return r ? releaseBrief(r) : null;
+    };
+    const current = findByVersion(APP_VERSION);
+    const latestRel = (list || [])[0] || null;
+    const latest = latestRel ? releaseBrief(latestRel) : null;
+    return sendJson(res, 200, {
+      currentVersion: APP_VERSION,
+      current,
+      latest,
+      latestIsNewer: latest ? isNewerVersion(latest.version, APP_VERSION) : false,
+      updateStatus: updateState.status,
+      fetched: Boolean(list),
+      releasePage: `https://github.com/${UPDATE_REPO}/releases`
+    });
   }
 
   if (pathname === '/api/update/check' && method === 'POST') {

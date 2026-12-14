@@ -1287,6 +1287,71 @@ async function retryUpdate() {
   }
 }
 
+/* ---------- 版本信息弹窗（点击左上角版本号） ---------- */
+function formatDateTime(value) {
+  if (!value) return '未知';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return String(value);
+  return d.toLocaleString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+}
+
+/* Release notes 的轻量渲染：标题 / 列表 / 粗体，保持无外部依赖 */
+function renderNotes(md) {
+  const lines = String(md || '').split('\n');
+  const html = [];
+  for (const line of lines) {
+    const t = line.trim();
+    if (!t) continue;
+    if (t.startsWith('### ')) html.push('<h4>' + esc(t.slice(4)) + '</h4>');
+    else if (t.startsWith('## ')) continue; // 版本号标题与区块标题重复，跳过
+    else if (t.startsWith('# ')) continue;
+    else if (t.startsWith('- ')) html.push('<div class="note-li">' + esc(t.slice(2)).replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>') + '</div>');
+    else html.push('<p>' + esc(t).replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>') + '</p>');
+  }
+  return html.join('') || '<p class="muted">该版本未填写更新说明</p>';
+}
+
+function versionBlockHtml(title, info, opts = {}) {
+  const ver = info && info.version ? info.version : (opts.fallbackVersion || '未知');
+  const badges = [];
+  if (opts.isCurrent) badges.push('<span class="version-tag">当前安装</span>');
+  if (opts.isNewer) badges.push('<span class="version-tag new">有新版本</span>');
+  const published = info && info.publishedAt ? formatDateTime(info.publishedAt) : (opts.fallbackVersion ? '发布信息未获取到' : '未知');
+  const notes = info && info.notes ? renderNotes(info.notes) : '<p class="muted">暂无可显示的更新内容' + (opts.fallbackVersion ? '（可点下方链接查看网页版发布说明）' : '') + '</p>';
+  const link = info && info.url ? info.url : (opts.fallbackVersion ? `https://github.com/liweili/PS5-Toolkit/releases/tag/v${opts.fallbackVersion}` : '');
+  return `
+    <section class="version-block${opts.isNewer ? ' newer' : ''}">
+      <div class="version-block-head">
+        <span class="version-name">${esc(title)} v${esc(ver)}</span>
+        ${badges.join('')}
+      </div>
+      <div class="version-meta">发布时间：${esc(published)}${link ? ` · <a href="${esc(link)}" target="_blank" rel="noopener noreferrer">查看 Release 页面</a>` : ''}</div>
+      <div class="version-notes">${notes}</div>
+    </section>`;
+}
+
+async function openVersionModal() {
+  showModal('versionModal');
+  const body = $('versionBody');
+  body.innerHTML = '<div class="muted">正在获取发布信息…</div>';
+  try {
+    const info = await api('/api/version/info');
+    const parts = [];
+    if (!info.fetched) {
+      parts.push('<div class="version-warn">暂时无法连接 GitHub 获取发布信息，以下更新内容可能不完整，可稍后重试。</div>');
+    }
+    parts.push(versionBlockHtml('当前版本', info.current, { isCurrent: true, fallbackVersion: info.currentVersion }));
+    if (info.latest && info.latestIsNewer) {
+      parts.push(versionBlockHtml('最新版本', info.latest, { isNewer: true }));
+    } else if (info.latest) {
+      parts.push('<div class="version-uptodate">当前已是最新版本（最新发布：v' + esc(info.latest.version) + '，' + esc(formatDateTime(info.latest.publishedAt)) + '）</div>');
+    }
+    body.innerHTML = parts.join('');
+  } catch (err) {
+    body.innerHTML = `<div class="version-warn">获取发布信息失败：${esc(err.message)}</div>`;
+  }
+}
+
 /* ---------- 金手指同步 ---------- */
 async function fetchCheats() {
   const data = await api('/api/cheats');
@@ -1969,6 +2034,13 @@ function bindEvents() {
   $('todayBtn').addEventListener('click', openTodayModal);
   $('updateApplyBtn').addEventListener('click', applyUpdate);
   $('updateRetryBtn').addEventListener('click', retryUpdate);
+  $('appVersion').addEventListener('click', openVersionModal);
+  $('appVersion').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      openVersionModal();
+    }
+  });
   $('cheatsBtn').addEventListener('click', openCheatsModal);
   $('cheatsSync').addEventListener('click', runCheatsSync);
   $('cheatsOpenDir').addEventListener('click', openCheatsDir);

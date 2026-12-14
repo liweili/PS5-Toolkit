@@ -28,7 +28,7 @@
   display: none !important;
 }
 
-/* 左上角版本号徽章（由服务端注入 __APP_VERSION__） */
+/* 左上角版本号徽章（由服务端注入 __APP_VERSION__），点击打开版本信息 */
 .app-version {
   display: inline-block;
   vertical-align: middle;
@@ -42,6 +42,98 @@
   color: var(--accent-2);
   background: rgba(94, 231, 255, 0.08);
   white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+.app-version:hover,
+.app-version:focus-visible {
+  background: rgba(94, 231, 255, 0.18);
+  border-color: var(--accent-2);
+  outline: none;
+}
+
+/* 版本信息弹窗 */
+.version-block {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 14px 16px;
+  margin-bottom: 14px;
+  background: var(--panel);
+}
+.version-block.newer {
+  border-color: var(--green);
+}
+.version-block-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+.version-name {
+  font-size: 16px;
+  font-weight: 600;
+  font-family: var(--mono);
+}
+.version-tag {
+  font-size: 11px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  color: var(--muted);
+}
+.version-tag.new {
+  color: var(--green);
+  border-color: var(--green);
+}
+.version-meta {
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 10px;
+}
+.version-meta a {
+  color: var(--accent-2);
+  text-decoration: none;
+}
+.version-meta a:hover {
+  text-decoration: underline;
+}
+.version-notes {
+  max-height: 320px;
+  overflow: auto;
+  font-size: 13px;
+  line-height: 1.7;
+}
+.version-notes h4 {
+  margin: 12px 0 4px;
+  font-size: 13px;
+  color: var(--accent-2);
+}
+.version-notes p {
+  margin: 6px 0;
+}
+.version-notes .note-li {
+  padding-left: 12px;
+  position: relative;
+  margin: 4px 0;
+}
+.version-notes .note-li::before {
+  content: '·';
+  position: absolute;
+  left: 0;
+  color: var(--accent-2);
+}
+.version-warn {
+  padding: 10px 14px;
+  border: 1px solid var(--amber);
+  border-radius: var(--radius-sm);
+  color: var(--amber);
+  font-size: 13px;
+  margin-bottom: 14px;
+}
+.version-uptodate {
+  color: var(--green);
+  font-size: 13px;
+  padding: 4px 2px;
 }
 
 /* 新版本提示横幅：下载中显示进度，就绪后显示「立即更新并重启」 */
