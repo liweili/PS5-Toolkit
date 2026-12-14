@@ -120,6 +120,13 @@ function startUpstreamDownload() {
     try {
       const winner = await Promise.any(attempts);
       cancel();
+      // 防回退：CDN 可能返回比本地还旧的缓存文件，此时保留本地较新版本
+      const oldDb = readJson(UPSTREAM_DB, null);
+      const oldTs = Date.parse((oldDb && oldDb.exportedAt) || '');
+      const newTs = Date.parse((winner.text.match(/"exportedAt":\s*"([^"]+)"/) || [])[1] || '');
+      if (Number.isFinite(oldTs) && Number.isFinite(newTs) && newTs < oldTs) {
+        return { ok: true, message: `通道 ${winner.channel} 返回的是缓存旧数据，已保留本地较新版本` };
+      }
       ensureDir(path.dirname(UPSTREAM_DB));
       fs.writeFileSync(UPSTREAM_DB, winner.text, 'utf8');
       return {
@@ -146,7 +153,8 @@ async function fetchUpstreamDb() {
 // 轻量预检：取上游数据文件的最新提交 sha，用于判断“上游是否有更新”。
 // 请求很小，三个 API 镜像并发竞速，8 秒内拿不到就返回 null（不阻塞下载）。
 async function fetchUpstreamHeadSha() {
-  const api = `https://api.github.com/repos/${UPSTREAM_REPO}/commits?path=${encodeURIComponent(UPSTREAM_DB_FILE)}&sha=main&per_page=1`;
+  // 加时间戳与 no-cache 头，避免镜像返回缓存的旧提交信息导致误判“无更新”
+  const api = `https://api.github.com/repos/${UPSTREAM_REPO}/commits?path=${encodeURIComponent(UPSTREAM_DB_FILE)}&sha=main&per_page=1&_t=${Date.now()}`;
   const mirrors = ['', 'https://gh-proxy.com/', 'https://ghfast.top/'];
   const controllers = [];
   try {
@@ -156,7 +164,12 @@ async function fetchUpstreamHeadSha() {
       const timer = setTimeout(() => controller.abort(), 8000);
       try {
         const res = await fetch(mirror + api, {
-          headers: { 'User-Agent': 'PS5-Local-Hub/1.0', Accept: 'application/vnd.github+json' },
+          headers: {
+            'User-Agent': 'PS5-Local-Hub/1.0',
+            Accept: 'application/vnd.github+json',
+            'Cache-Control': 'no-cache',
+            Pragma: 'no-cache'
+          },
           signal: controller.signal
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -187,7 +200,10 @@ async function updateUpstreamData() {
   const hasLocal = fs.existsSync(UPSTREAM_DB);
   const dl = startUpstreamDownload();
   const headSha = await fetchUpstreamHeadSha();
-  if (headSha && hasLocal && meta.sha === headSha) {
+  // 超过 24 小时未真实下载过时，即使 sha 相同也强制下载一次（预检异常时可自愈）
+  const lastDownloadMs = Date.parse(String(meta.updatedAt || '').replace(' ', 'T'));
+  const stale = !Number.isFinite(lastDownloadMs) || Date.now() - lastDownloadMs > 24 * 3600 * 1000;
+  if (headSha && hasLocal && meta.sha === headSha && !stale) {
     dl.cancel();
     dl.promise.catch(() => {});
     return { ok: true, skipped: true, message: '上游数据无更新，已跳过下载' };

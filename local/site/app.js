@@ -1151,7 +1151,8 @@ function notifySyncResult() {
     showModal('todayModal');
     return;
   }
-  toast('同步完成，暂无新增或更新', 'info');
+  const srcAt = state.overview && state.overview.sourceExportedAt ? formatDate(state.overview.sourceExportedAt) : '';
+  toast(`同步完成，暂无新增或更新${srcAt ? `（上游数据：${srcAt}，上游一般每日更新一次）` : ''}`, 'info');
 }
 
 function showNetworkError(info) {
