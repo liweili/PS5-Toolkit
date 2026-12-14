@@ -65,6 +65,14 @@
         </div>
       </header>
 
+      <div class="update-banner" id="updateBanner" hidden>
+        <svg viewBox="0 0 24 24" class="icon"><path d="M12 3v12m0 0 4-4m-4 4-4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        <span class="update-text" id="updateText"></span>
+        <a class="update-notes" id="updateNotes" href="#" target="_blank" rel="noopener noreferrer" hidden>更新日志</a>
+        <button class="btn primary update-apply" id="updateApplyBtn" hidden>立即更新并重启</button>
+        <button class="btn ghost update-retry" id="updateRetryBtn" hidden>重试下载</button>
+      </div>
+
       <main class="layout">
         <aside class="sidebar">
           <div class="sidebar-head">

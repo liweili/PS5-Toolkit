@@ -28,6 +28,46 @@
   display: none !important;
 }
 
+/* 新版本提示横幅：下载中显示进度，就绪后显示「立即更新并重启」 */
+.update-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 22px 0;
+  padding: 10px 16px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-strong);
+  background: linear-gradient(90deg, rgba(63, 140, 255, 0.18), rgba(94, 231, 255, 0.08));
+  color: var(--text);
+  font-size: 14px;
+}
+.update-banner .icon {
+  width: 18px;
+  height: 18px;
+  color: var(--accent-2);
+  flex-shrink: 0;
+}
+.update-banner .update-text {
+  flex: 1;
+  min-width: 0;
+}
+.update-banner .update-notes {
+  color: var(--accent-2);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.update-banner .update-notes:hover {
+  text-decoration: underline;
+}
+.update-banner .btn {
+  white-space: nowrap;
+  padding: 6px 14px;
+  font-size: 13px;
+}
+.update-banner.applying {
+  border-color: var(--green);
+}
+
 html,
 body {
   margin: 0;

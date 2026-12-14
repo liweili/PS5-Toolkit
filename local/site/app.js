@@ -127,6 +127,7 @@ function applyStaticMode() {
   const style = document.createElement('style');
   style.textContent = `
     body.static-mode #syncBtn,
+    body.static-mode #updateBanner,
     body.static-mode #todayBtn,
     body.static-mode #historyBtn,
     body.static-mode #cheatsBtn,
@@ -1187,6 +1188,8 @@ async function runSync(silent, force) {
     await refreshData(true);
     if (sync.ok) {
       notifySyncResult();
+      // 服务端在同步完成后自动检测新版本，稍等片刻刷新更新提示
+      setTimeout(pollUpdate, 3000);
     } else {
       toast(`同步失败：${sync.lastError || sync.error || '请查看日志'}`, 'error');
     }
@@ -1198,6 +1201,78 @@ async function runSync(silent, force) {
     state.syncRunning = false;
     state.syncSlow = false;
     updateSyncUI({ ...((state.overview && state.overview.sync) || {}), running: false });
+  }
+}
+
+/* ---------- 软件自动更新 ---------- */
+// 服务端在同步完成后（及启动后）自动检测新版本并后台下载安装包。
+// 前端轮询状态：下载中显示进度，就绪后显示「立即更新并重启」。
+let updateApplying = false;
+
+function renderUpdate(u) {
+  const banner = $('updateBanner');
+  if (!banner) return;
+  const info = u || {};
+  const latest = info.latestVersion || '';
+  const show = ['available', 'downloading', 'ready', 'applying'].includes(info.status)
+    || (info.status === 'error' && latest);
+  banner.hidden = !show;
+  if (!show) return;
+
+  const percent = info.total > 0 ? Math.floor((info.received / info.total) * 100) : 0;
+  const sizeText = info.received ? `（${formatSize(info.received)}${info.total ? ' / ' + formatSize(info.total) : ''}）` : '';
+  const texts = {
+    available: `发现新版本 v${latest}（当前 v${info.currentVersion}），准备后台下载…`,
+    downloading: `发现新版本 v${latest}，正在后台下载安装包 ${percent}%${sizeText}`,
+    ready: `新版本 v${latest} 已下载完成，更新后自动重启，配置与收藏不受影响`,
+    applying: `正在更新到 v${latest}，应用将自动重启…`,
+    error: `新版本 v${latest} 自动更新失败：${info.error || '网络异常'}`
+  };
+  $('updateText').textContent = texts[info.status] || '';
+  const notes = $('updateNotes');
+  notes.hidden = !info.releaseUrl;
+  if (info.releaseUrl) notes.href = info.releaseUrl;
+  $('updateApplyBtn').hidden = info.status !== 'ready';
+  $('updateApplyBtn').disabled = updateApplying;
+  $('updateRetryBtn').hidden = info.status !== 'error';
+  banner.classList.toggle('applying', info.status === 'applying');
+}
+
+async function pollUpdate() {
+  if (STATIC_MODE) return;
+  try {
+    const u = await api('/api/update');
+    renderUpdate(u);
+  } catch {
+    // 后端暂时不可用（如正在重启更新）时保持现状，下轮再试
+  }
+}
+
+async function applyUpdate() {
+  if (updateApplying) return;
+  updateApplying = true;
+  $('updateApplyBtn').disabled = true;
+  $('updateText').textContent = '正在启动更新，应用将自动重启…';
+  try {
+    await api('/api/update/apply', { method: 'POST' });
+    // 安装器接管：自动停止旧进程、覆盖安装并启动新版
+    const u = await api('/api/update').catch(() => null);
+    if (u) renderUpdate(u);
+    toast('正在更新，应用将自动重启', 'success');
+  } catch (err) {
+    updateApplying = false;
+    $('updateApplyBtn').disabled = false;
+    toast(`启动更新失败：${err.message}`, 'error');
+    pollUpdate();
+  }
+}
+
+async function retryUpdate() {
+  try {
+    const u = await api('/api/update/check', { method: 'POST' });
+    renderUpdate(u);
+  } catch (err) {
+    toast(`重新检测失败：${err.message}`, 'error');
   }
 }
 
@@ -1881,6 +1956,8 @@ function bindEvents() {
     runSync(false);
   });
   $('todayBtn').addEventListener('click', openTodayModal);
+  $('updateApplyBtn').addEventListener('click', applyUpdate);
+  $('updateRetryBtn').addEventListener('click', retryUpdate);
   $('cheatsBtn').addEventListener('click', openCheatsModal);
   $('cheatsSync').addEventListener('click', runCheatsSync);
   $('cheatsOpenDir').addEventListener('click', openCheatsDir);
@@ -2140,6 +2217,10 @@ async function init() {
   } finally {
     hideLoading();
   }
+
+  // 软件更新检测：加载后查询一次，之后每 15 秒轮询本地接口（开销极小）
+  pollUpdate();
+  setInterval(pollUpdate, 15000);
 
   const forceToday = new URLSearchParams(location.search).get('today') === '1';
   const panel = new URLSearchParams(location.search).get('panel');

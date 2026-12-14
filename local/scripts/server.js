@@ -11,6 +11,10 @@ const { spawn } = require('child_process');
 const ROOT = path.resolve(__dirname, '..', '..');
 const LOCAL = path.join(ROOT, 'local');
 
+// 当前软件版本（发布新版时同步修改，与 GitHub Release tag 对应，如 v1.3.7）
+const APP_VERSION = '1.3.7';
+const UPDATE_REPO = 'liweili/PS5-Toolkit';
+
 // 用户数据目录：与程序目录分离，覆盖安装 / 升级不会丢失配置、收藏、自定义来源与下载记录。
 // 默认固定在「文档\PS5-Plugin-Hub」，可用环境变量 PS5_HUB_DATA 指定其它位置。
 const DATA_ROOT = process.env.PS5_HUB_DATA
@@ -1349,6 +1353,8 @@ function startSync(network, force) {
     syncState.finishedAt = nowLocal();
     syncState.process = null;
     if (code !== 0) syncState.lastError = `同步脚本退出码 ${code}`;
+    // 同步完成后顺带检测软件新版本：有更新则后台自动下载安装包并提示
+    checkForUpdate().catch((err) => console.log(`[自动更新] 检测失败：${err.message || err}`));
   });
   child.on('error', (err) => {
     if (syncState.process !== child) return;
@@ -1359,6 +1365,199 @@ function startSync(network, force) {
   });
 
   return { started: true, running: true };
+}
+
+/* ---------- 软件自动更新 ---------- */
+// 流程：同步完成后（或启动后）检测 GitHub 最新 Release → 版本更高则后台自动下载
+// 安装包（多镜像通道）→ 前端提示「立即更新」→ 启动安装器静默覆盖安装并自动重启新版。
+// 安装器（installer.cs）会负责停止旧进程、保留用户数据、装完后自动启动。
+const updateState = {
+  status: 'idle', // idle / checking / latest / available / downloading / ready / applying / error
+  currentVersion: APP_VERSION,
+  latestVersion: '',
+  releaseUrl: '',
+  notes: '',
+  received: 0,
+  total: 0,
+  filePath: '',
+  error: ''
+};
+let updateChecking = null;
+let updateDownloading = null;
+
+function parseVersionParts(v) {
+  return String(v || '').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+}
+
+function isNewerVersion(latest, current) {
+  const a = parseVersionParts(latest);
+  const b = parseVersionParts(current);
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const x = a[i] || 0;
+    const y = b[i] || 0;
+    if (x > y) return true;
+    if (x < y) return false;
+  }
+  return false;
+}
+
+function updateSnapshot() {
+  return {
+    status: updateState.status,
+    currentVersion: updateState.currentVersion,
+    latestVersion: updateState.latestVersion,
+    releaseUrl: updateState.releaseUrl,
+    notes: updateState.notes,
+    received: updateState.received,
+    total: updateState.total,
+    error: updateState.error
+  };
+}
+
+// 检测最新 Release（API 多镜像串行尝试，与自定义来源抓取通道一致）
+async function checkForUpdate() {
+  if (updateChecking) return updateChecking;
+  if (['downloading', 'ready', 'applying'].includes(updateState.status)) return updateSnapshot();
+  updateChecking = (async () => {
+    updateState.status = 'checking';
+    updateState.error = '';
+    const api = `https://api.github.com/repos/${UPDATE_REPO}/releases/latest`;
+    const mirrors = ['', 'https://gh-proxy.com/', 'https://ghfast.top/'];
+    let release = null;
+    let lastErr = null;
+    for (const mirror of mirrors) {
+      try {
+        const res = await fetch(mirror + api, {
+          headers: { 'User-Agent': 'PS5-Local-Hub/1.0', Accept: 'application/vnd.github+json' },
+          signal: AbortSignal.timeout(12000)
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        release = await res.json();
+        break;
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+    if (!release || !release.tag_name) {
+      updateState.status = 'error';
+      updateState.error = `检测新版本失败：${lastErr ? lastErr.message : '无响应'}`;
+      console.log(`[自动更新] ${updateState.error}`);
+      return updateSnapshot();
+    }
+    updateState.latestVersion = String(release.tag_name).replace(/^v/i, '');
+    updateState.releaseUrl = release.html_url || `https://github.com/${UPDATE_REPO}/releases/latest`;
+    updateState.notes = String(release.body || '').slice(0, 2000);
+    if (!isNewerVersion(updateState.latestVersion, APP_VERSION)) {
+      updateState.status = 'latest';
+      console.log(`[自动更新] 当前已是最新版本 v${APP_VERSION}`);
+      return updateSnapshot();
+    }
+    const asset = (Array.isArray(release.assets) ? release.assets : [])
+      .find((a) => a && a.name === 'PS5-Plugin-Hub-Setup.exe');
+    if (!asset || !asset.browser_download_url) {
+      updateState.status = 'error';
+      updateState.error = '新版 Release 中未找到安装包';
+      return updateSnapshot();
+    }
+    console.log(`[自动更新] 发现新版本 v${updateState.latestVersion}（当前 v${APP_VERSION}），开始后台下载安装包`);
+    updateState.status = 'available';
+    updateState.total = asset.size || 0;
+    updateState.received = 0;
+    updateState.filePath = path.join(DATA_ROOT, 'downloads', 'update', `PS5-Plugin-Hub-Setup-v${updateState.latestVersion}.exe`);
+    startUpdateDownload(asset.browser_download_url);
+    return updateSnapshot();
+  })();
+  try {
+    return await updateChecking;
+  } finally {
+    updateChecking = null;
+  }
+}
+
+// 后台下载安装包：镜像通道顺序切换，60 秒无数据自动换通道（与插件下载策略一致）
+async function startUpdateDownload(assetUrl) {
+  if (updateDownloading) return updateDownloading;
+  updateDownloading = (async () => {
+    updateState.status = 'downloading';
+    const dest = updateState.filePath;
+    const tmp = dest + '.part';
+    ensureDir(path.dirname(dest));
+    const urls = downloadUrls(assetUrl);
+    for (const url of urls) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 30 * 60 * 1000);
+      try {
+        const res = await fetch(url, { redirect: 'follow', headers: { 'User-Agent': 'PS5-Local-Hub/1.0' }, signal: controller.signal });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        if (!res.body) throw new Error('响应没有内容');
+        const total = Number(res.headers.get('content-length')) || updateState.total || 0;
+        updateState.total = total;
+        const reader = res.body.getReader();
+        const fd = fs.openSync(tmp, 'w');
+        try {
+          updateState.received = 0;
+          for (;;) {
+            // 60 秒读不到数据视为当前通道失效，抛出后由外层切换镜像
+            let readTimer = null;
+            let step;
+            try {
+              step = await Promise.race([
+                reader.read(),
+                new Promise((_, reject) => {
+                  readTimer = setTimeout(() => reject(new Error('60 秒无数据')), 60000);
+                })
+              ]);
+            } finally {
+              clearTimeout(readTimer);
+            }
+            if (step.done) break;
+            const buf = Buffer.from(step.value);
+            fs.writeSync(fd, buf);
+            updateState.received += buf.length;
+          }
+        } finally {
+          fs.closeSync(fd);
+        }
+        if (total && updateState.received < total) throw new Error('下载内容不完整');
+        fs.renameSync(tmp, dest);
+        updateState.status = 'ready';
+        updateState.error = '';
+        console.log(`[自动更新] 安装包下载完成（${(updateState.received / 1024 / 1024).toFixed(1)}MB），等待用户确认更新`);
+        return updateSnapshot();
+      } catch (err) {
+        try { controller.abort(); } catch {}
+        console.log(`[自动更新] 下载通道失败：${err.message || err}，尝试下一通道`);
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    updateState.status = 'error';
+    updateState.error = '安装包下载失败，所有通道均不可用';
+    return updateSnapshot();
+  })();
+  try {
+    return await updateDownloading;
+  } finally {
+    updateDownloading = null;
+  }
+}
+
+// 执行更新：启动安装器静默覆盖安装。安装器会停止旧进程并在装完后自动启动新版。
+function applyUpdate() {
+  if (updateState.status !== 'ready' || !updateState.filePath || !fs.existsSync(updateState.filePath)) {
+    return { ok: false, error: '安装包尚未下载完成' };
+  }
+  updateState.status = 'applying';
+  const child = spawn(updateState.filePath, ['/silent', `/dir=${ROOT}`], {
+    detached: true,
+    stdio: 'ignore',
+    windowsHide: true
+  });
+  child.unref();
+  console.log(`[自动更新] 已启动安装器，更新到 v${updateState.latestVersion}，应用即将自动重启`);
+  // 退出后端服务，释放 node.exe 占用；桌面程序由安装器停止并重启
+  setTimeout(() => process.exit(0), 800);
+  return { ok: true };
 }
 
 function maybeAutoSync() {
@@ -2096,6 +2295,23 @@ async function handleApi(req, res, pathname, searchParams) {
     return sendJson(res, 200, { ...result, network: net });
   }
 
+  // ---------- 软件自动更新 ----------
+  if (pathname === '/api/update' && method === 'GET') {
+    return sendJson(res, 200, updateSnapshot());
+  }
+
+  if (pathname === '/api/update/check' && method === 'POST') {
+    // 下载失败后的重试：重置状态重新检测
+    if (updateState.status === 'error') updateState.status = 'idle';
+    const result = await checkForUpdate();
+    return sendJson(res, 200, result);
+  }
+
+  if (pathname === '/api/update/apply' && method === 'POST') {
+    const result = applyUpdate();
+    return sendJson(res, result.ok ? 200 : 400, result);
+  }
+
   if (pathname === '/api/config' && method === 'GET') {
     return sendJson(res, 200, { ...loadConfig(), dataRoot: DATA_ROOT });
   }
@@ -2403,6 +2619,10 @@ server.listen(Number(cfg.port) || 8123, cfg.host || '127.0.0.1', () => {
   console.log(`[服务端] 下载目录：${cfg.downloadDir}`);
   console.log(`[服务端] 按 Ctrl+C 停止服务`);
   maybeAutoSync();
+  // 启动后 20 秒检测一次新版本（覆盖启动时未触发同步的场景；同步完成后也会检测）
+  setTimeout(() => {
+    checkForUpdate().catch((err) => console.log(`[自动更新] 启动检测失败：${err.message || err}`));
+  }, 20000);
   // 启动时后台补齐金手指游戏名的中文翻译
   try {
     const tr = startTitleTranslation();
