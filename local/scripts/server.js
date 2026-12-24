@@ -6,20 +6,42 @@ const http = require('http');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawn } = require('child_process');
+const { spawn, execFileSync } = require('child_process');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const LOCAL = path.join(ROOT, 'local');
 
-// 当前软件版本（发布新版时同步修改，与 GitHub Release tag 对应，如 v1.3.13）
-const APP_VERSION = '1.3.13';
+// 当前软件版本（发布新版时同步修改，与 GitHub Release tag 对应，如 v1.3.14）
+const APP_VERSION = '1.3.14';
 const UPDATE_REPO = 'liweili/PS5-Toolkit';
 
+// 读取 Windows「文档」文件夹的真实路径。
+// 用户可能把「文档」重定向到其它盘（如 D:\document），此时 %USERPROFILE%\Documents 已不是真实位置，
+// 必须读注册表 User Shell Folders 的 Personal 值，并展开其中的 %USERPROFILE% 等环境变量。
+function resolveDocumentsDir() {
+  try {
+    const out = execFileSync(
+      'reg',
+      ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders', '/v', 'Personal'],
+      { encoding: 'utf8', windowsHide: true }
+    );
+    const m = out.match(/Personal\s+REG_(?:EXPAND_)?SZ\s+(.+)/i);
+    if (m) {
+      const expanded = m[1].trim().replace(/%([^%]+)%/g, (_, name) => process.env[name] || process.env[name.toUpperCase()] || '');
+      if (expanded && path.isAbsolute(expanded)) return expanded;
+    }
+  } catch {}
+  return path.join(process.env.USERPROFILE || os.homedir(), 'Documents');
+}
+
 // 用户数据目录：与程序目录分离，覆盖安装 / 升级不会丢失配置、收藏、自定义来源与下载记录。
-// 默认固定在「文档\PS5-Plugin-Hub」，可用环境变量 PS5_HUB_DATA 指定其它位置。
+// 默认固定在「文档\PS5-Plugin-Hub」（跟随系统「文档」实际位置），可用环境变量 PS5_HUB_DATA 指定其它位置。
+const DOCUMENTS_DIR = resolveDocumentsDir();
+// 旧版写死的默认位置（C 盘 %USERPROFILE%\Documents），仅用于把老数据迁移到新位置
+const LEGACY_DOCS_DATA_ROOT = path.join(process.env.USERPROFILE || os.homedir(), 'Documents', 'PS5-Plugin-Hub');
 const DATA_ROOT = process.env.PS5_HUB_DATA
   ? path.resolve(process.env.PS5_HUB_DATA)
-  : path.join(process.env.USERPROFILE || os.homedir(), 'Documents', 'PS5-Plugin-Hub');
+  : path.join(DOCUMENTS_DIR, 'PS5-Plugin-Hub');
 
 // 部分环境（公司代理 / 杀毒软件）会替换 HTTPS 证书，Node 默认不信任系统证书库。
 // 统一带上 --use-system-ca，避免下载 Release 附件时出现 fetch failed。
@@ -34,6 +56,95 @@ const SYNC_PATH = path.join(STATE_DIR, 'latest-sync.json');
 const DOWNLOADS_PATH = path.join(STATE_DIR, 'downloads.json');
 const SYNC_SCRIPT = path.join(__dirname, 'sync.js');
 
+// 内置默认来源：全新安装（无 config.json）时自动带入，用户可在「来源管理」中增删。
+const DEFAULT_CUSTOM_SOURCES = [
+  {
+    owner: 'EchoStretch',
+    repo: 'kstuff-ng',
+    fullName: 'EchoStretch/kstuff-ng',
+    url: 'https://github.com/EchoStretch/kstuff-ng',
+    addedAt: '2026-12-03 22:04:47',
+    categoryId: 'cat-ps5_kstuff'
+  },
+  {
+    owner: 'Lilpez',
+    repo: 'LPZ-Framegen',
+    fullName: 'Lilpez/LPZ-Framegen',
+    url: 'https://github.com/Lilpez/LPZ-Framegen',
+    name: 'LPZ-Framegen',
+    categoryId: 'cat-ps5_hen_loader',
+    descriptionOriginal: 'Frame generation for PPSA38500 on a jailbroken PS5: 30 -> 60 FPS with MihawkGen + Guard and Lossless Scaling!',
+    descriptionZh: '在越狱的 PS5 上为 PPSA38500 生成帧：使用 MihawkGen + Guard 和 Lossless Scaling，从 30 帧/秒提升至 60 帧/秒！',
+    addedAt: '2026-12-04 00:37:19'
+  },
+  {
+    owner: 'kasobos67',
+    repo: 'SwitchLauncher',
+    fullName: 'kasobos67/SwitchLauncher',
+    url: 'https://github.com/kasobos67/SwitchLauncher',
+    name: 'SwitchLauncher',
+    categoryId: 'cat-ps5_emulator',
+    descriptionOriginal: '',
+    descriptionZh: 'switch游戏模拟器',
+    addedAt: '2026-12-04 00:53:32'
+  },
+  {
+    owner: 'quer3q',
+    repo: 'kraken-mount',
+    fullName: 'quer3q/kraken-mount',
+    url: 'https://github.com/quer3q/kraken-mount',
+    name: 'kraken-mount',
+    categoryId: 'cat-ps5_kstuff',
+    descriptionOriginal: 'Minimalist PS5 game mounter',
+    descriptionZh: 'PS5游戏文件挂载',
+    addedAt: '2026-12-04 13:51:28'
+  },
+  {
+    owner: 'itsPLK',
+    repo: 'ps5-y2jb-autoloader',
+    fullName: 'itsPLK/ps5-y2jb-autoloader',
+    url: 'https://github.com/itsPLK/ps5-y2jb-autoloader',
+    name: 'ps5-y2jb-autoloader',
+    categoryId: 'cat-ps5_hen_loader',
+    descriptionOriginal: 'An automated payload loader for exploited PS5 consoles',
+    descriptionZh: '用于被漏洞利用的PS5主机的自动化载荷加载器',
+    addedAt: '2026-12-08 15:06:06'
+  },
+  {
+    owner: 'owendswang',
+    repo: 'ps5-syslang',
+    fullName: 'owendswang/ps5-syslang',
+    url: 'https://github.com/owendswang/ps5-syslang',
+    name: 'ps5-syslang',
+    categoryId: 'cat-ps5_hen_loader',
+    descriptionOriginal: 'PS5 payload for switching the ShellUI system language.',
+    descriptionZh: 'PS5日版语言切换中文',
+    addedAt: '2026-12-12 00:49:01'
+  },
+  {
+    owner: 'liweili',
+    repo: 'ps4mount-zhCN',
+    fullName: 'liweili/ps4mount-zhCN',
+    url: 'https://github.com/liweili/ps4mount-zhCN',
+    name: 'ps4mount-zhCN',
+    categoryId: 'custom',
+    descriptionOriginal: 'PS4Mount 中文版',
+    descriptionZh: 'PS4Mount 中文版',
+    addedAt: '2026-12-12 14:42:16'
+  },
+  {
+    owner: 'liweili',
+    repo: 'kstuff-ng-zh',
+    fullName: 'liweili/kstuff-ng-zh',
+    url: 'https://github.com/liweili/kstuff-ng-zh',
+    name: 'kstuff-ng-zh',
+    categoryId: 'cat-ps5_kstuff',
+    descriptionOriginal: 'kstuff-ng 中文汉化版 - PS5 内核载荷（输出信息全面中文化）',
+    descriptionZh: 'kstuff-ng 中文汉化版 - PS5 内核载荷（输出信息全面中文化）',
+    addedAt: '2026-12-17 10:58:56'
+  }
+];
+
 const DEFAULT_CONFIG = {
   port: 8123,
   host: '127.0.0.1',
@@ -43,13 +154,43 @@ const DEFAULT_CONFIG = {
   syncIfOlderThanHours: 6,
   maxAutoTranslate: 30,
   translateEmail: '',
-  customSources: []
+  customSources: DEFAULT_CUSTOM_SOURCES
 };
 
 // 从旧版（程序目录下 local/）迁移用户数据到独立数据目录，只迁移一次、不覆盖已有数据
+// 递归复制目录中缺失的文件（已存在的文件不覆盖）
+function copyDirMissing(src, dst) {
+  let entries;
+  try { entries = fs.readdirSync(src, { withFileTypes: true }); } catch { return; }
+  ensureDir(dst);
+  for (const entry of entries) {
+    const s = path.join(src, entry.name);
+    const d = path.join(dst, entry.name);
+    if (entry.isDirectory()) copyDirMissing(s, d);
+    else if (entry.isFile() && !fs.existsSync(d)) {
+      try { fs.copyFileSync(s, d); } catch {}
+    }
+  }
+}
+
+// 判断 child 是否位于 parent 目录内
+function isInsideDir(child, parent) {
+  const rel = path.relative(path.resolve(parent), path.resolve(child));
+  return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
 function migrateLegacyData() {
   try {
     ensureDir(DATA_ROOT);
+    // 「文档」被重定向到其它盘时，把旧版 C 盘位置的数据搬到新的真实文档目录（不覆盖已有文件）
+    if (path.resolve(LEGACY_DOCS_DATA_ROOT) !== path.resolve(DATA_ROOT) && fs.existsSync(LEGACY_DOCS_DATA_ROOT)) {
+      copyDirMissing(path.join(LEGACY_DOCS_DATA_ROOT, 'state'), STATE_DIR);
+      copyDirMissing(path.join(LEGACY_DOCS_DATA_ROOT, 'i18n'), path.join(DATA_ROOT, 'i18n'));
+      const legacyCfgFile = path.join(LEGACY_DOCS_DATA_ROOT, 'config.json');
+      if (!fs.existsSync(CONFIG_PATH) && fs.existsSync(legacyCfgFile)) {
+        try { fs.copyFileSync(legacyCfgFile, CONFIG_PATH); } catch {}
+      }
+    }
     const legacyConfig = path.join(LOCAL, 'config.json');
     if (!fs.existsSync(CONFIG_PATH) && fs.existsSync(legacyConfig)) {
       fs.copyFileSync(legacyConfig, CONFIG_PATH);
@@ -68,11 +209,22 @@ function migrateLegacyData() {
         }
       }
     }
-    // 旧配置里的相对下载目录，改为数据目录下的固定 downloads 子目录
+    // 旧配置里的相对下载目录，改为数据目录下的固定 downloads 子目录；
+    // 若仍指向旧版 C 盘数据目录，也一并改到新位置，避免继续往 C 盘下载。
     const cfg = readJson(CONFIG_PATH, null);
-    if (cfg && (!cfg.downloadDir || !path.isAbsolute(cfg.downloadDir))) {
-      cfg.downloadDir = path.join(DATA_ROOT, 'downloads');
-      writeJson(CONFIG_PATH, cfg);
+    if (cfg) {
+      let changed = false;
+      if (!cfg.downloadDir || !path.isAbsolute(cfg.downloadDir)) {
+        cfg.downloadDir = path.join(DATA_ROOT, 'downloads');
+        changed = true;
+      } else if (
+        path.resolve(LEGACY_DOCS_DATA_ROOT) !== path.resolve(DATA_ROOT) &&
+        isInsideDir(cfg.downloadDir, LEGACY_DOCS_DATA_ROOT)
+      ) {
+        cfg.downloadDir = path.join(DATA_ROOT, 'downloads');
+        changed = true;
+      }
+      if (changed) writeJson(CONFIG_PATH, cfg);
     }
   } catch {}
 }
@@ -791,7 +943,15 @@ async function probeGithub(timeoutMs = SYNC_PROBE_TIMEOUT_MS) {
 }
 
 // 金手指同步（HEN Cheats Collection）
-const CHEATS_REPO_URL = 'https://github.com/TeeKay87/HEN-Cheats-Collection.git';
+const CHEATS_REPO_OWNER = 'TeeKay87/HEN-Cheats-Collection';
+// 镜像列表：直连优先，失败后依次尝试 gh-proxy / ghproxy-net / ghfast。
+// 直接把镜像前缀拼到 URL 上，绕过全局 git insteadOf，避免某个代理挂掉后整体不可用。
+const CHEATS_GIT_MIRRORS = [
+  'https://github.com/',
+  'https://gh-proxy.com/https://github.com/',
+  'https://ghproxy.net/https://github.com/',
+  'https://ghfast.top/https://github.com/'
+];
 const CHEATS_DIR = path.join(LOCAL, 'cheats', 'HEN-Cheats-Collection');
 const CHEATS_SUB_DIR = path.join(CHEATS_DIR, 'cheats');
 const CHEATS_DATA_DIR = path.join(CHEATS_SUB_DIR, 'data');
@@ -999,20 +1159,7 @@ function startCheatsSync() {
   ensureDir(path.dirname(CHEATS_DIR));
   // 浅克隆仓库不能直接 pull（会报 refusing to merge unrelated histories），
   // 更新模式改为 fetch 最新提交后 reset --hard 对齐远端。
-  const args = needsClone
-    ? ['clone', '--depth', '1', CHEATS_REPO_URL, CHEATS_DIR]
-    : ['-C', CHEATS_DIR, 'fetch', '--depth', '1', 'origin', 'HEAD'];
-
-  const child = spawn('git', args, {
-    cwd: ROOT,
-    windowsHide: true,
-    stdio: ['ignore', 'pipe', 'pipe']
-  });
-
-  const collect = (buf) => {
-    cheatsState.output += buf.toString('utf8');
-    if (cheatsState.output.length > 12000) cheatsState.output = cheatsState.output.slice(-12000);
-  };
+  // 多镜像回退：直连 → gh-proxy → ghproxy-net → ghfast，逐个尝试直到成功。
 
   const finishOk = () => {
     cheatsState.running = false;
@@ -1043,36 +1190,65 @@ function startCheatsSync() {
     cheatsState.output += `\n[失败] ${message}`;
   };
 
-  child.stdout.on('data', collect);
-  child.stderr.on('data', collect);
-  child.on('error', (err) => failSync(err.message));
-  child.on('close', (code) => {
-    if (code !== 0) {
+  const collect = (buf) => {
+    cheatsState.output += buf.toString('utf8');
+    if (cheatsState.output.length > 12000) cheatsState.output = cheatsState.output.slice(-12000);
+  };
+
+  // 尝试第 idx 个镜像
+  const tryMirror = (idx) => {
+    if (idx >= CHEATS_GIT_MIRRORS.length) {
       // clone 失败时清理可能产生的半残目录
       if (needsClone && fs.existsSync(CHEATS_DIR) && !fs.existsSync(path.join(CHEATS_DIR, '.git'))) {
         try { fs.rmSync(CHEATS_DIR, { recursive: true, force: true }); } catch {}
       }
-      failSync(`git 命令退出码 ${code}`);
+      failSync(`所有镜像均失败（已尝试 ${CHEATS_GIT_MIRRORS.length} 个通道）`);
       return;
     }
-    if (needsClone) {
-      finishOk();
-      return;
-    }
-    // 更新模式：把工作区强制对齐到刚刚 fetch 下来的最新提交
-    const reset = spawn('git', ['-C', CHEATS_DIR, 'reset', '--hard', 'FETCH_HEAD'], {
+    const mirrorUrl = CHEATS_GIT_MIRRORS[idx] + CHEATS_REPO_OWNER + '.git';
+    const args = needsClone
+      ? ['clone', '--depth', '1', mirrorUrl, CHEATS_DIR]
+      : ['-C', CHEATS_DIR, 'fetch', '--depth', '1', mirrorUrl, 'HEAD'];
+    cheatsState.output += `\n[尝试 ${idx + 1}/${CHEATS_GIT_MIRRORS.length}] ${mirrorUrl}`;
+
+    const child = spawn('git', args, {
       cwd: ROOT,
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe']
     });
-    reset.stdout.on('data', collect);
-    reset.stderr.on('data', collect);
-    reset.on('error', (err) => failSync(err.message));
-    reset.on('close', (code2) => {
-      if (code2 === 0) finishOk();
-      else failSync(`git reset 退出码 ${code2}`);
+    child.stdout.on('data', collect);
+    child.stderr.on('data', collect);
+    child.on('error', (err) => {
+      cheatsState.output += `\n[错误] ${err.message}`;
+      tryMirror(idx + 1);
     });
-  });
+    child.on('close', (code) => {
+      if (code !== 0) {
+        cheatsState.output += `\n[失败] git 命令退出码 ${code}`;
+        tryMirror(idx + 1);
+        return;
+      }
+      if (needsClone) {
+        finishOk();
+        return;
+      }
+      // 更新模式：把工作区强制对齐到刚刚 fetch 下来的最新提交
+      const reset = spawn('git', ['-C', CHEATS_DIR, 'reset', '--hard', 'FETCH_HEAD'], {
+        cwd: ROOT,
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe']
+      });
+      reset.stdout.on('data', collect);
+      reset.stderr.on('data', collect);
+      reset.on('error', (err) => failSync(err.message));
+      reset.on('close', (code2) => {
+        if (code2 === 0) finishOk();
+        else failSync(`git reset 退出码 ${code2}`);
+      });
+    });
+  };
+
+  tryMirror(0);
 
   return { started: true, action: needsClone ? 'clone' : 'pull' };
 }

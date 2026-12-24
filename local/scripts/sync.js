@@ -15,10 +15,27 @@ const ROOT = path.resolve(__dirname, '..', '..');
 const LOCAL = path.join(ROOT, 'local');
 const UPSTREAM_DB = path.join(ROOT, 'json', 'repos-database.json');
 // 与 server.js 保持一致：配置/状态等用户数据放在独立数据目录，程序目录只放程序文件。
-// 默认固定在「文档\PS5-Plugin-Hub」，可用环境变量 PS5_HUB_DATA 指定其它位置。
+// 默认固定在「文档\PS5-Plugin-Hub」（跟随系统「文档」实际位置），可用环境变量 PS5_HUB_DATA 指定其它位置。
+// 读取 Windows「文档」真实路径，支持用户把「文档」重定向到其它盘。
+function resolveDocumentsDir() {
+  try {
+    const out = execFileSync(
+      'reg',
+      ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders', '/v', 'Personal'],
+      { encoding: 'utf8', windowsHide: true }
+    );
+    const m = out.match(/Personal\s+REG_(?:EXPAND_)?SZ\s+(.+)/i);
+    if (m) {
+      const expanded = m[1].trim().replace(/%([^%]+)%/g, (_, name) => process.env[name] || process.env[name.toUpperCase()] || '');
+      if (expanded && path.isAbsolute(expanded)) return expanded;
+    }
+  } catch {}
+  return path.join(process.env.USERPROFILE || os.homedir(), 'Documents');
+}
+
 const DATA_ROOT = process.env.PS5_HUB_DATA
   ? path.resolve(process.env.PS5_HUB_DATA)
-  : path.join(process.env.USERPROFILE || os.homedir(), 'Documents', 'PS5-Plugin-Hub');
+  : path.join(resolveDocumentsDir(), 'PS5-Plugin-Hub');
 const I18N_DIR = path.join(DATA_ROOT, 'i18n');
 const STATE_DIR = path.join(DATA_ROOT, 'state');
 const LOG_DIR = path.join(LOCAL, 'logs');
